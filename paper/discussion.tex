@@ -1,9 +1,7 @@
 \section{Limitations}
-An unchanged architecture does not guarantee preservation of the original policy. The new ordering of visual and text tokens may disrupt local code patterns or increase malformed calls. A model might learn to wait for a familiar update cadence and fail when service times change. The proposal therefore treats ordinary desktop and coding performance as constraints on any claimed gain.
+An unchanged architecture can still lose skills. Interleaving frames with code may disrupt syntax. Training at one capture rate may teach the model to expect updates at specific times. Ordinary coding and desktop tasks, quiet sessions, and shifts in service times all matter for interpreting any gain.
 
-The runtime can separate sources and protect unfinished syntax, but it cannot make a finite decoder keep pace with an arbitrary arrival rate. A rapid stream can starve generation. A sparse stream can miss a transient control. A single output policy also serializes decisions even when many jobs run in parallel. The appropriate baseline may be a simpler controller with less frequent input and lower overhead.
-
-Finally, the approach requires access to the model's causal forward pass, exact tokenization, and multimodal preprocessing. It may require substantial systems engineering. No result here establishes that post-training will be inexpensive, that the proposed schedule is optimal, or that simulated timing transfers to a particular device.
+A rapid stream can starve generation, while sparse sampling can miss transient controls. One policy still serializes decisions across concurrent jobs. Short requests with less frequent input may suffice. The proposed runtime requires low-level access to inference state, and the cost of post-training and transfer to physical clocks remain open.
 
 \section{Conclusion}
 DuplexCUA keeps Qwen's architecture intact. Tracking token origins lets one sequence carry changing observations and unfinished code. The key test is whether streaming SFT and online RL improve delivery over the released policy with identical tools and timing.

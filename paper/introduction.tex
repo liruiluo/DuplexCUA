@@ -1,22 +1,21 @@
 \section{Introduction}
-A wide video is rendering while an agent writes a patch for a portrait version. Halfway through the patch, a live preview shows that the player's controls cover the title. A user message arrives moments later asking for a fix to the portrait cut alone (Figure~\ref{fig:example}). The useful response is to retain the valid code, change the affected field, and verify the portrait preview while the other export finishes.
+\begin{figure*}[t]
+\centering\includegraphics[width=\textwidth]{figures/rollout.pdf}
+\caption{\textbf{DuplexCUA from observation to policy update.} While the desktop runs, one Qwen sequence alternates between reading ready packets (green) and generating short spans (blue). The parser retains unfinished actions across these spans. A submitted job can return evidence during a later edit. Each rollout uses fixed weights. The learner reconstructs the full sequence and scores only sampled tokens against the task outcome.}
+\label{fig:rollout}
+\end{figure*}
 
-A capable coding model can still fail this task if it first sees the preview after submitting the patch. A faster observation loop can fail as well. If every new frame discards an unfinished action, the agent may never finish a long program. Processing every frame also consumes time that the agent could have used to write or check the patch. This creates a choice about both the timing of information and the continuity of work.
+While a wide video renders, an agent writes a patch for the portrait cut. Halfway through, the preview reveals that the player controls cover the title. The user asks for changes to the portrait version alone (Figure~\ref{fig:example}). The agent should keep the valid code, move the title, and check the preview while the other export finishes.
 
-We use \emph{full-duplex computer use} to mean that an observation can affect an output already in progress and that the policy can issue new actions while previous jobs remain in flight. The environment keeps running during both. The target inputs are screen video, typed messages, and tool output. The policy can use the keyboard, pointer, editor, and shell, or respond to the user. Speech is outside our scope.
+Waiting for a complete patch delays the correction. Restarting the patch on every frame can prevent the agent from finishing it at all. Even if the agent keeps its work, processing every frame consumes time it could spend writing code. How can a model use fresh evidence while making progress on a long action?
 
-Our research question is whether an existing Qwen checkpoint can acquire these behaviors through post-training with its model architecture held fixed. This constraint has practical value. An agent needs the checkpoint's knowledge of code, visual grounding, and tool syntax on its first day of streaming training. Replacing the path by which images reach the language model would make it difficult to separate learning a new visual interface from learning to work over time.
+We define \emph{full-duplex computer use} by two capabilities. A new observation can affect an output already in progress. The policy can also issue actions while earlier jobs remain in flight. The computer keeps running throughout. The agent receives screen video, typed messages, and tool output. It can use a keyboard, pointer, editor, or shell and reply in text. We exclude speech.
 
-We propose to change two things. The \emph{runtime} controls when an observation becomes part of the model's ordinary multimodal prefix and when a command takes effect. The \emph{training distribution} exposes the policy to ongoing edits, delayed receipts, competing updates, and long periods in which no change is warranted. Streaming supervised fine-tuning (SFT) teaches the interaction protocol. Online reinforcement learning (RL) then rewards task completion under a running clock.
+Can post-training teach both capabilities while preserving a released Qwen checkpoint's architecture and existing skills? DuplexCUA tracks the origin of each span in one multimodal sequence (Figure~\ref{fig:rollout}). A frame can change the next line of code. Only the model's bytes reach the editor. A private draft lets the policy revise earlier lines before submission.
 
-The key distinction is between the sequence the model reads and the bytes that an application receives. A new frame belongs in the former. An unfinished tool request must remain well formed in the latter. The runtime tracks the origin of each span, allowing the policy to continue a partial request without copying observation text into it. A private draft also lets the agent revise a value that it has already written. Once a command has been dispatched, correcting its consequences requires a new action.
+Streaming supervised fine-tuning (SFT) teaches this protocol through ongoing edits, delayed receipts, and periods when no change is warranted. Online reinforcement learning (RL) rewards delivery under a running clock. Both stages reconstruct what the model could see at each decision, including time spent reading an update.
 
-The paper develops three contributions at the level of a research design.
-\begin{itemize}
-\item A single-sequence protocol admits evidence during generation while preserving partial actions, using the released Qwen model interface and vocabulary.
-\item A post-training recipe reconstructs the causal prefix behind each policy decision, including prefill delays, unsubmitted drafts, and context rebuilds.
-\item We quantify the cost of losing partial actions and identify when more frequent updates can hurt. Matched desktop tasks isolate the contribution of online learning from that of the runtime.
-\end{itemize}
+We specify how to retain partial actions and replay their exact prefixes. We derive the cost of restarting an action and conditions under which more frequent observations hurt. A proposed evaluation separates gains from asynchronous execution, earlier access to evidence, and policy learning.
 
 \section{Related Work}
 \label{sec:related}

@@ -35,8 +35,8 @@ There is no bonus for interrupting a job, requesting a frame, or responding imme
 \FOR{each of $K$ independently reset rollouts}
   \STATE Initialize one prefix, a parser, drafts, and job handles
   \WHILE{the task is live and time remains}
-    \STATE Select a bounded batch of ready observations
-    \STATE Append its native representations and prefill
+    \STATE Set $O_k$ to a ready batch at a service boundary, or $\emptyset$ between boundaries
+    \STATE Process any pending token and $O_k$
     \STATE Charge elapsed time and recheck the deadline
     \IF{a policy decision is still possible}
       \STATE Sample a token and record its ID and log probability

@@ -73,6 +73,8 @@ A partial operation retains tokenizer byte state and grammar state across observ
 A context rebuild is allowed at a completed request boundary. The new prompt can include the task, explicit updates, policy-authored notes, current draft excerpts, and visible receipts. It cannot inspect hidden checker state. Reinserted text is forced context. The original policy decisions that produced it are scored once at their original positions. The rebuild consumes clock time and any resulting loss of task information counts against the policy.
 
 \clearpage
+\input{engine}
+\clearpage
 \section{A Testable Evaluation Plan}
 \label{app:eval}
 \subsection{The portrait edit}

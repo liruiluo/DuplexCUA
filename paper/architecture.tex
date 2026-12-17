@@ -1,4 +1,4 @@
-\section{One Qwen Sequence in a Live Desktop}
+\section{Streaming Rollout Engine}
 \label{sec:architecture}
 \begin{figure*}[t]
 \centering\includegraphics[width=\textwidth]{figures/architecture.pdf}
@@ -9,10 +9,10 @@
 \subsection{The checkpoint is the constraint}
 We select the released \mbox{Qwen4-35B-A3B} checkpoint as the reference design. It is a post-trained causal model with a vision encoder and a hybrid stack of Gated DeltaNet and Qwen Sparse Attention blocks \citep{qcard,qconfig}. We keep its visual encoder, multimodal projection, decoder blocks, routing, positional scheme, vocabulary, and output head. We introduce no new trainable modules, special token IDs, or pretraining phase. SFT and RL update existing decoder parameters. We initially hold the visual stack and token embeddings fixed.
 
-The runtime must support pausing a generation, processing a multimodal suffix, and resuming sampling. We propose a custom rollout loop over the checkpoint's forward interface. A streaming chat endpoint that merely returns output incrementally is insufficient. In particular, the release documentation does not establish that arbitrary mid-response observations are valid chat turns. The new sequence pattern is part of what we propose to teach.
+One logical response can span many inference calls (Figure~\ref{fig:rollout}). The controller owns the exact prefix, parser, and job ledger. It requests at most $B$ new tokens per call, then admits ready evidence before continuing the same response. A length limit returns control without inserting an end-of-turn token. A single forward pass over the complete prefix defines the reference for cached execution. Appendix~\ref{app:engine} describes the required backend behavior.
 
 \subsection{Admitting an observation}
-The computer emits packets with a source, sequence number, capture time, and payload. Each user message, video segment, and process receipt can become ready independently. A video segment ends at its last included frame. A segment that uses a future frame is unavailable until that frame arrives. We distinguish capture $u_i$, readiness $r_i$, and completion of observation prefill $v_i$. Only the last event puts the packet into the usable model prefix.
+The computer emits packets with a source, sequence number, capture time, and payload. Each user message, video segment, and process receipt can become ready independently. We initially encode sampled screenshots as individual images. A video clip becomes eligible only after its last frame arrives. Adding a frame must never change an earlier visual span. We distinguish capture $u_i$, readiness $r_i$, and completion of observation prefill $v_i$. Only the last event puts the packet into the usable model prefix.
 
 The decoder commits sampled tokens in order. At an eligible boundary it may pause, append a batch of ready packets, and prefill that suffix. It then samples from the resulting logits. A packet becoming ready mid-step cannot change a token already sampled. Environment time advances throughout prefill. Capture and background work can overlap with decoding, although the decoder processes the resulting sequence in order.
 
@@ -33,13 +33,13 @@ Every span carries an origin in the runtime log. The policy sees explicit source
 \end{equation}
 where $\Vert$ denotes byte concatenation. A screen packet can change which $b$ is sampled. It cannot directly contribute bytes to the submitted command.
 
-Suppose the policy has started an edit request ending immediately before a title position. It can now supply the value suggested by the updated preview. If the old position is already in the draft, the policy can finish the current edit and replace that field. A malformed request has no external effect and produces an error receipt. The host does not decide whether to keep or rewrite the title.
+In Figure~\ref{fig:architecture}, a pending edit ends just before a title position. It can now supply the value suggested by the updated preview. If the old position is already in the draft, the policy can finish the current edit and replace that field. A malformed request has no external effect and produces an error receipt. The host does not decide whether to keep or rewrite the title.
 
 We separate three states. An \emph{incomplete request} lives in the parser. A complete \emph{draft edit} changes a private, addressable buffer. A \emph{submission} can change a file, send a key, or start a job. We recommend small reversible edits for long code outputs so an update need not wait through a large indivisible submission. Receipt of an update neither closes a request nor cancels a running job. A late message inside the last few bytes of a direct click may still come too late to change it.
 
 \subsection{Bounding the stream}
-The initial schedule admits screen samples at a fixed cadence, with a fixed cap on the visual payload per service opportunity. User and process packets retain source order. Under overload, the reference queue coalesces pending screen frames and records drops. It never discards user instructions to admit another frame. These rules bound resource use without assigning semantic urgency. The actor may request a closer crop, wait for an event, or continue with the current evidence.
+The screen is sampled at a fixed cadence. The initial schedule admits at most one ready frame per generation span. User and process packets retain source order. Under overload, the reference queue coalesces pending screen frames and records drops. It never discards user instructions to admit another frame. These rules bound resource use without assigning semantic urgency. The actor may request a closer crop, wait for an event, or continue with the current evidence.
 
-At $f$ admitted frames per second and $m$ visual positions per frame, $T$ seconds consume about $fmT$ positions before any text or action history. For example, two frames per second at 512 positions per frame use 614,400 positions in ten minutes. This is a budget calculation. Finite context and service capacity both matter.
+At $f$ admitted frames per second and $m$ visual positions per frame, $T$ seconds consume about $fmT$ positions before any text or action history. Appendix~\ref{app:engine} shows how the span length $B$ limits the rate $f$ during a 2,000-token edit.
 
 For long sessions, start a new segment at a complete request boundary. Rebuild its prefix from the active instructions, a deterministic selection of recent evidence and receipts, a bounded view of the draft, and a job ledger. Retain the underlying files for explicit inspection. An unreported job result must stay hidden. The fresh segment requires a new forward pass. We never assume that deleting old cache entries removes their influence from a recurrent state. Appendix~\ref{app:runtime} specifies failure and overflow handling.
