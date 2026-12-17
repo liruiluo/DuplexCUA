@@ -7,15 +7,15 @@
 \end{figure*}
 
 \subsection{A budget shared with generation}
-A paused decoder spends service time on each observation. Consider a single serial decoder with a fixed rollout horizon $T$. For prefill batches $b$ with service time $p_b$, sampled tokens $k$ with service time $d_k$, and other disjoint stalls $w$, feasibility requires
+A paused decoder spends service time on each observation. Consider a single serial decoder with a fixed rollout horizon $T$. Let $p_b$ include the first sample produced by observation batch $b$, $d_k$ cover each remaining decode step, and $w$ denote other disjoint stalls. Feasibility requires
 \begin{equation}
  \sum_b p_b + \sum_k d_k + w \leq T.
  \label{eq:budget}
 \end{equation}
-Count only time on the critical path of this decoder. A vision worker or process running concurrently contributes through blocking or contention. If the first sum consumes most of the horizon, the agent can observe every change and still fail to deliver. Frame rate alone cannot characterize a useful stream.
+Count only critical-path time. A vision worker or process running concurrently contributes through blocking or contention. If the first sum consumes most of the horizon, the agent can observe every change and still fail to deliver. Frame rate alone cannot characterize a useful stream.
 
 \subsection{The cost of losing partial work}
-How much decoding can be lost even when every update is irrelevant? Consider a correct request of $n$ tokens, including its closing delimiter. After each nonfinal token, a packet is admitted independently with probability $q\in(0,1)$. The packet never changes the required bytes. Assume that a policy reproduces those bytes perfectly whenever it retries. We count sampled tokens and account for prefill separately.
+How much decoding can be lost even when every update is irrelevant? For this cost model alone, consider a correct request of $n$ tokens, including its closing delimiter. After each nonfinal token, a packet is admitted independently with probability $q\in(0,1)$. The packet never changes the required bytes. Assume that a policy reproduces those bytes perfectly whenever it retries. We count sampled tokens and account for prefill separately.
 
 A parser that preserves the unfinished request requires exactly $n$ samples. Under a rule that discards the request at each insertion, let $N$ be the total samples until completion. With $p=1-q$,
 \begin{equation}

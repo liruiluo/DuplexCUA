@@ -1,80 +1,77 @@
-\section{From a Live Frame to the Next Token}
+\section{From Wall Time to a Policy Decision}
 \label{app:engine}
-
-\subsection{A service boundary inside a program}
-A decode span is a scheduling unit. A single edit may span many calls, and a single job can outlive many edits. In Figure~\ref{fig:boundary} a screen packet is ready while the decoder writes tokens 73--80. The controller takes a snapshot of the ready queue at 160\,ms. The frame becomes usable at 200\,ms. Its age is then 128\,ms, of which 56\,ms was spent waiting after it became ready. Any message arriving during this prefill waits for the next snapshot. Token 81 is the first decision that can use the frame. A useful desktop effect can take much longer.
+\subsection{Two arrivals during one edit}
+The example in Figure~\ref{fig:boundary} starts partway through a program. The screen clock samples a frame at 200\,ms. It is ready at 204\,ms, while the computation producing token 80 is in flight. The step finishes at 210\,ms. The scheduler admits the frame and the resulting logits yield token 81 at 250\,ms. The frame is then 50\,ms old, including 4\,ms to prepare and deliver it, 6\,ms waiting for the boundary, and 40\,ms of service. A message ready at 236\,ms misses that snapshot. Its first eligible target is token 82.
 
 \begin{figure}[h]
 \centering\includegraphics[width=\linewidth]{figures/boundary.pdf}
-\caption{\textbf{One admission on two axes.} The upper panel assigns time to eight-token spans and a single prefill. The lower panel shows the recorded order. The final observation position predicts token 81, so that target retains its loss even though all observation targets are masked. Times are assumed for illustration.}
+\caption{\textbf{A frame during decode, a message during prefill.} Each read includes the sample from its final logits. The two observations influence different targets. The number of tokens between ticks varies with load. All times are illustrative.}
 \label{fig:boundary}
 \end{figure}
 
-\paragraph{The last sampled token.}
-Let $L$ denote the accepted prefix through token 80 and $c$ the number of positions already represented by valid inference state. In the example the state may cover only the prefix through token 79. The next forward pass must consume the unprocessed tail $L_{c+1:|L|}$ followed by the observation. If $c=|L|$, the tail is empty. Only the final logits of the extended prefix can predict token 81. Neither processing a pending token nor rebuilding the prefix delivers its bytes to the parser again.
+\paragraph{Which part of the prefix needs computation?}
+Let $L$ be the accepted prefix through token 80, including earlier media, and $c$ the length covered by valid model state. Process $L_{c+1:|L|}\oplus O_{81}$. If the cache ends at token 79, the input includes token 80 exactly once. If the cache already covers 80, the tail is empty. Recomputing a token never sends its bytes to the parser again. A fresh forward pass on $L\oplus O_{81}$ defines the reference distribution.
 
-\subsection{How much of a 5\,Hz stream can the policy read?}
-Suppose that each full span has $B$ tokens, each token costs $d$ seconds, and admitting one frame costs an additional $p$ seconds on the critical path. Let $h$ be fixed overhead per span, $a$ the capture rate, $f$ the admission rate and $r$ the output rate. Ignore startup and final partial spans. With one frame at most per span, Eq.~\eqref{eq:budget} gives
+\subsection{Can the policy read every frame?}
+Consider a long edit with frame updates only. A conventional decode step takes $d$ seconds. A step that processes a frame and produces its first conditioned sample takes $s\geq d$ seconds in total. Let $a$ be the capture rate, $f$ the admitted frame rate and $r$ the output rate. Each admitted frame shares a step with one output. Ignoring edge effects, Eq.~\eqref{eq:budget} yields
 \begin{equation}
- r(d+h/B)+fp\leq 1,\qquad f\leq \min(a,r/B),\qquad
- f\leq \min\!\left(a,\frac{1}{Bd+h+p}\right).
+ (r-f)d+fs\leq 1,\qquad f\leq\min(a,r),\qquad
+ r\leq\frac{1-f(s-d)}{d}.
  \label{eq:capacity}
 \end{equation}
-A low prefill cost alone cannot make every frame available. Doubling the span length can halve the number of occasions to look at the screen during an edit.
+Reading every frame requires $as\leq1$. Other observations, queueing and variable costs can make this necessary condition insufficient. With a fixed clock, the number of tokens between frames depends on the service times.
 
 \begin{table}[h]
 \centering\small
-\caption{\textbf{Budget for 2,000 generated tokens.} Assume $a=5$\,Hz, $d=20$\,ms, $h=0$ and a ready frame at each boundary. We charge one admission per span and omit boundary phase effects. These are analytical examples with assumed service times.}
+\caption{\textbf{A 2,000-token edit under 5\,Hz capture.} Assume $d=20$\,ms, $f=a$, no other work and full utilization. Values are steady-state calculations with assumed costs. We count the first sample of each read only once.}
 \label{tab:service}
 \renewcommand{\arraystretch}{1.12}
-\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrrrr@{}}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrr@{}}
 \toprule
-$B$ & $p$ & Time per span & Edit time & Captured & Admitted & Visual positions at 256/frame\\
+Time per read $s$ & Output per second & Mean tokens per 200\,ms & Edit duration & Frames read\\
 \midrule
-8 & 40\,ms & 200\,ms & 50\,s & 250 & 250 & 64,000\\
-16 & 40\,ms & 360\,ms & 45\,s & 225 & 125 & 32,000\\
-8 & 100\,ms & 260\,ms & 65\,s & 325 & 250 & 64,000\\
+40\,ms & 45 & 9 & 44.4\,s & $\approx 222$\\
+60\,ms & 40 & 8 & 50\,s & 250\\
+120\,ms & 25 & 5 & 80\,s & 400\\
 \bottomrule
 \end{tabular*}
 \end{table}
-In the first row, complete recomputation over 250 requests processes $\sum_{i=1}^{250}[256i+8(i-1)]=8{,}281{,}000$ input positions even before the task prompt. This row has no slack for jitter. The second finishes the same token count sooner while missing about 100 frames. None of these calculations implies that the program would be correct. Recomputing a growing prefix makes the overhead history dependent. Its actual cost must enter the clock.
+In the middle row eight tokens happen to fit between ticks. The scheduler never waits for eight. At 256 positions per frame, this edit consumes 64,000 visual positions. A growing prefix or an extra job receipt can change both the cost and the next admission time.
+
 
 \clearpage
-\subsection{Backend contract}
+\subsection{A scheduler for one live response}
 \label{app:backend}
-The controller retains one authoritative record per rollout. The inference service can release physical state between calls. A replacement service must be able to reconstruct the same next-token distribution from this record. The source links below pin the code used to identify integration risks. They provide no end-to-end performance evidence.
+The controller records the accepted sequence, parser state and job handles. The server can reconstruct its working state from that record. We propose a request-specific pause at the first safe scheduling boundary after readiness. The links below identify existing code at two pinned revisions. The pause protocol and resume checks are proposed changes.
 
 \begin{table}[h]
 \centering\small
-\caption{\textbf{State ownership.} Resetting a generation request changes only the lifetime of inference work.}
-\renewcommand{\arraystretch}{1.15}
-\begin{tabular}{@{}p{.18\linewidth}p{.40\linewidth}p{.36\linewidth}@{}}
+\caption{\textbf{Serving a new event.} Other requests may continue. A physical request can be replaced while the logical policy response, draft, and jobs remain live.}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}p{.17\linewidth}p{.40\linewidth}p{.36\linewidth}@{}}
 \toprule
-Owner & Durable information & Boundary rule\\
+Stage & Scheduler action & Condition for proceeding\\
 \midrule
-Controller & Episode, policy version, ordered IDs, media references, source spans, timestamps & Freeze the selected batch. Include no later arrival in its prefix.\\
-Backend & Valid state length, positions, native cache, sampling constraints & Restore the exact prefix or recompute it. Reject stale completions from an older request.\\
-Parser & Byte decoder, grammar, incomplete request, draft revision & Feed each newly accepted output exactly once. A length limit leaves the request open.\\
-Executor & Operation identity, target revision, job handle, receipt sequence & Reconcile uncertain effects before retrying. Acknowledgment and completion are separate events.\\
-Learner & Recorded targets, behavior probabilities, sampling law, segment boundaries, outcome & Recreate the context at each target. Keep externally supplied positions visible with zero target weight.\\
+Receive & Route prepared events by episode and request generation. Wake a waiting policy. & Check source sequence, media identity, and readiness on the scheduler clock.\\
+Drain & Withhold new work for this request. Resolve already issued work in order. & All accepted outputs are logged. No old worker can write to the state being reused.\\
+Admit & Freeze one bounded batch. Extend the exact accepted prefix with native media and text. & Prior positions and tokens are unchanged. The new suffix fits the available budget.\\
+Read & Compute any missing tail and the frozen suffix. Queue subsequent arrivals separately. & The complete suffix is represented before sampling. Intermediate chunks emit no actions.\\
+Resume & Sample from the last position. Forward each new policy byte once. & The learner records the actual policy probability and version. Any next event starts a new admission.\\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\paragraph{Reference path.}
-Use the native processor and a fresh causal forward pass on the complete recorded prefix as the correctness reference. For an initial integration, send bounded generation requests with explicit IDs and media through a controller. A length stop must preserve every accepted ID. Resume from those IDs without rerendering the chat. A genuine sampled end token has its own protocol meaning. With no new packet, continue the exact prefix without a dummy message. A backend unable to preserve the input representation needs an adapter or a lower-level forward path.
-
-\paragraph{Qwen position handling.}
-The \href{https://github.com/huggingface/transformers/blob/a1aa7def60bd76dd9f272a73d583ed8af6a84f1a/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L2736-L2772}{Transformers Qwen4-MoE generation helper, \code{a1aa7def}}, checks for vision tokens in the uncached suffix before reusing position deltas. Preserve modality indicators, media order, grid shapes, and native positions. Calling a raw forward method requires reproducing the relevant preparation. A cache hit must preserve all model-specific state described in Appendix~\ref{app:replay}.
+\paragraph{Initial implementation.}
+Use a synchronous scheduling loop with one outstanding step per sequence and speculative decoding disabled. Model the pause as an internal yield, preserving the last sampled ID, grammar state, and remaining output budget. A fresh backend request can replay the full prefix under a new physical ID. This is a correctness fallback with potentially high latency. Reuse cached state only at a verified prefix. The client receives one continuous output stream.
 
 \paragraph{vLLM.}
-In \href{https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/v1/core/sched/scheduler.py#L3479-L3491}{vLLM \code{da61df22}}, a new input chunk for an active resumable request enters a queue. The \href{https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/v1/core/sched/scheduler.py#L3280-L3306}{stop path} consumes pending updates. Its \href{https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/v1/core/sched/scheduler.py#L2153-L2194}{session update} removes the last sampled token of the preceding chunk. A controller that treats an arbitrary length cut as a turn ending could thus lose a code token. We would first use ordinary bounded requests with an externally retained prefix. On that separate ordinary path, compare the \href{https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/v1/engine/input_processor.py#L572-L606}{processed request} against the record. The \href{https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/multimodal/processing/processor.py#L2051-L2084}{generic multimodal processor} can fall back to decoding and re-encoding text when token matching fails.
+In \href{https://github.com/vllm-project/vllm/blob/fa2e5caf21f46a94ebe991e8576902854cba4725/vllm/v1/core/sched/scheduler.py#L806-L818}{vLLM \code{fa2e5caf}}, scheduling allocates the difference between requested and computed positions. The \href{https://github.com/vllm-project/vllm/blob/fa2e5caf21f46a94ebe991e8576902854cba4725/vllm/v1/core/sched/scheduler.py#L2114-L2134}{scheduled counter} can advance ahead of returned work. Gate further launches, reconcile the \href{https://github.com/vllm-project/vllm/blob/fa2e5caf21f46a94ebe991e8576902854cba4725/vllm/v1/core/sched/scheduler.py#L2737-L2761}{outstanding steps}, and re-admit the extended request. The ordinary \href{https://github.com/vllm-project/vllm/blob/fa2e5caf21f46a94ebe991e8576902854cba4725/vllm/v1/core/sched/scheduler.py#L2153-L2199}{streaming session update} drops the last sampled token, an unsafe assumption for unfinished code. A \href{https://github.com/vllm-project/vllm/blob/fa2e5caf21f46a94ebe991e8576902854cba4725/vllm/v1/worker/gpu/model_runner.py#L1392-L1466}{worker refresh} must include the new prefix and media. Updating block counts alone leaves its cached view incomplete. We would route a new observation message to the owning engine, set a per-request flag before the next launch, and use the \href{https://github.com/vllm-project/vllm/blob/fa2e5caf21f46a94ebe991e8576902854cba4725/vllm/v1/core/sched/scheduler.py#L1776-L1806}{waiting queue admission path} to bind a new physical request. The previous output becomes part of its prompt while keeping the original training mask.
 
 \paragraph{SGLang.}
-The \href{https://github.com/sgl-project/sglang/blob/a17d751d3d1a104852e75f849ce2d2abe8009a26/python/sglang/srt/session/session_controller.py#L247-L278}{SGLang \code{a17d751d} session controller} rejects a normal append to an active streaming request. A \href{https://github.com/sgl-project/sglang/blob/a17d751d3d1a104852e75f849ce2d2abe8009a26/python/sglang/srt/session/session_controller.py#L111-L167}{completed turn} can contribute its retained output before the new input. A session optimization would therefore operate between short finished requests. Verify the retained tail and the \href{https://github.com/sgl-project/sglang/blob/a17d751d3d1a104852e75f849ce2d2abe8009a26/python/sglang/srt/managers/tokenizer_manager.py#L1763-L1816}{processed multimodal IDs} before trusting session reuse.
+In \href{https://github.com/sgl-project/sglang/blob/a79c000d40c31e03dc9ce0a0616e003cf50fdb88/python/sglang/srt/managers/scheduler.py#L2456-L2489}{SGLang \code{a79c000d}}, handle ready events after intake. Exclude the affected row from the \href{https://github.com/sgl-project/sglang/blob/a79c000d40c31e03dc9ce0a0616e003cf50fdb88/python/sglang/srt/managers/scheduler.py#L5054-L5135}{next decode batch} once the preceding result is committed. Reconstruct the input from accepted IDs and media, then pass it through prefill admission. The \href{https://github.com/sgl-project/sglang/blob/a79c000d40c31e03dc9ce0a0616e003cf50fdb88/python/sglang/srt/managers/schedule_batch.py#L1536-L1569}{one-token decode conversion} cannot describe a new visual suffix. With \href{https://github.com/sgl-project/sglang/blob/a79c000d40c31e03dc9ce0a0616e003cf50fdb88/python/sglang/srt/managers/scheduler.py#L2493-L2554}{overlap}, a new batch can launch before the previous result is processed. Resolve that dependency before replacing a row. The \href{https://github.com/sgl-project/sglang/blob/a79c000d40c31e03dc9ce0a0616e003cf50fdb88/python/sglang/srt/managers/req.py#L1129-L1159}{input builder} concatenates the prompt and local output. Putting the observation at the end of the old prompt would move it ahead of the code. Use the full accepted order for the new prompt and start an empty local output. Both the \href{https://github.com/sgl-project/sglang/blob/a79c000d40c31e03dc9ce0a0616e003cf50fdb88/python/sglang/srt/managers/scheduler_components/batch_result_processor.py#L482-L562}{final prefill chunk} and ordinary decode can emit a policy choice.
 
-\paragraph{Sampling probabilities.}
-The \href{https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/config/model.py#L330-L339}{vLLM configuration at this revision} defaults to raw log probabilities. Temperature and support restrictions can change the distribution used for sampling. Record the probability after the actual transformation and reproduce it in training. Resubmitting a sampled token as part of the next prompt does not recover that probability. Restore any history-dependent sampling constraints across request boundaries.
+\paragraph{Multiple outstanding steps.}
+If steps 80 and 81 have both launched before readiness, draining them can move first use to token 82. We log the accepted index at the cut. An earlier cut would require undoing uncommitted work, isolating delayed writes and restoring the complete native state. Already submitted actions remain external facts.
 
-\paragraph{Learning interface.}
-The \href{https://github.com/verl-project/verl/blob/35065c5b1ecb5278f967ea33c8e4a4b99ec63ea3/verl/experimental/agent_loop/agent_loop.py#L88-L113}{verl \code{35065c5b} agent loop} exposes mixed response IDs, an origin mask, log probabilities, and multimodal inputs. A custom loop must additionally preserve event order, positions, grammar transitions, and context resets. Keep policy weights fixed across all calls of the rollout. Before a training update, compare behavior probabilities at the first resumed token, in uninterrupted spans, and after a rebuild. A systematic discrepancy blocks the use of those trajectories for on-policy updates.
+\paragraph{Replay.}
+Preserve native \href{https://github.com/huggingface/transformers/blob/a1aa7def60bd76dd9f272a73d583ed8af6a84f1a/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L2736-L2772}{multimodal positions}, grids, and recurrent state. The \href{https://github.com/vllm-project/vllm/blob/fa2e5caf21f46a94ebe991e8576902854cba4725/vllm/config/model.py#L330-L339}{vLLM configuration} defaults to raw log probabilities. Record the sampling law after temperature and support restrictions. Extend the \href{https://github.com/verl-project/verl/blob/35065c5b1ecb5278f967ea33c8e4a4b99ec63ea3/verl/experimental/agent_loop/agent_loop.py#L88-L113}{verl agent loop} with event times and context resets. Check the first target after every insertion and rebuild against the behavior policy before training.

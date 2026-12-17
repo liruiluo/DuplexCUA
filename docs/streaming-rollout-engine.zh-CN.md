@@ -2,9 +2,9 @@
 
 [论文 PDF](../DuplexCUA.pdf) · [项目概览](../README.md) · [中文技术方案](design.zh-CN.md) · [论文附录 C 源码](../paper/engine.tex)
 
-**建议路线**　保留 [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) 的网络、词表和原生多模态处理器。由一个控制器维护一次任务的真实历史，把一段持续生成切成有上限的短请求。首选以 Transformers 的完整前缀前向计算为正确性参照，以 vLLM 的普通短请求为服务接入方案，在 verl 中实现自定义 AgentLoop。SGLang 的短请求会话是备选。只有当重算或请求调度成为已确认的瓶颈时，才值得动推理引擎内部的调度器。
+**时间驱动的主路线**　屏幕按单调时钟采集，文字与工具输出独立到达。模型连续生成。新证据就绪后，调度器在第一处安全边界处理它，以新前缀的最后位置预测下一 token。队列为空，就继续当前工作。不存在每生成多少 token 才允许看一帧的门槛。
 
-这份文档给出源码核对、接口设计和容量推导。没有运行模型、桌面试验、训练或吞吐测试。下文的 8 个 token、40 毫秒和每帧 256 个视觉位置都是演算参数。源码链接固定到所查提交，结论只适用于相应代码路径。
+保留 [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) 的架构、词表与原生多模态处理器。建议先在 vLLM 同步调度上实现请求级让出，再用相同的因果顺序接入 SGLang。具体的函数、数据结构与资源交接见 [Scheduler 改造设计](scheduler-design.zh-CN.md)。本文只包含设计、静态源码核对和预算推导，没有执行推理、训练或性能实验。
 
 ![屏幕、用户消息与工具输出进入同一序列。策略输出经解析后操作电脑，环境产生后续观测。每条轨迹结束后才更新权重。](rollout.png)
 
@@ -22,29 +22,31 @@
 | --- | --- | --- |
 | 任务轨迹 | 从桌面复位到交付或截止 | 继续同一任务，行为模型版本固定 |
 | 模型上下文段 | 从初始前缀或显式重建到下次重建 | 在当前序列追加已选中的观测 |
-| 一次推理请求 | 生成最多 $B$ 个 token，或在明确的协议边界结束 | 到下个服务点接纳输入，短请求可以换 ID |
+| 一次物理请求 | 可持续生成到正常结束或主动让出 | 就绪输入使该序列在安全边界让出，逻辑响应保持连续 |
 | 未闭合的动作 | 从首个操作字节到语法完整或明确拒绝 | 保留语法状态、未完成字符和采样记录 |
 | 私有草稿 | 多个编辑动作形成修订版本 | 允许策略再编辑，旧 token 仍在原轨迹中 |
 | 外部作业 | 从提交被接受到完成、失败或取消 | 继续运行，用作业 ID 和提交时版本归属回执 |
 
-这里的全双工发生在交互层。采集和作业可以一直运行。同一个因果解码器在读入新证据时会占用计算时间。在一次已经启动的前向计算中，刚到的帧不能回头改变该次采样。若要求任意新帧都在下一个 token 前被处理，服务点必须细到逐 token，且相关帧要能及时处理完。
+采集与执行可以一直推进，模型读取画面会占用计算。正在执行的前向计算无法改用还未送达的输入。第一版让每条序列同时只有一个正在计算的步，这样新事件只需等该步完成和必要的调度、资源准入。若生产环境提前发射了多步，全部合法旧结果都要计入旧前缀。
 
 ## 2. 在第 80 个 token 后插入一帧
 
-![前 80 个策略 token 看不到这一帧。第 81 个 token 由刚处理完的观测末位置预测。](boundary.png)
+![一帧在第 80 个 token 生成中就绪。随后文字在读图期间到达，分别影响第 81 和第 82 个 token。](boundary.png)
 
-图中时间从这一小段开始计。假设 8 个 token 占用 160 ms，处理一帧另占 40 ms。数字 80 和 81 按策略采样计数，实际前缀还包含系统提示、视觉位置、外部文字等。
+下表时间用于说明调度语义，80 和 81 是原有任务中的策略序号。实际前缀还包括系统提示、早先的观测和媒体占位位置。
 
-| 时间 | 线程或组件 | 发生的事情 | 模型可用的信息 |
-| --- | --- | --- | --- |
-| 0–160 ms | 解码器 | 生成第 73 到 80 个 token | 只有之前接纳的观测 |
-| 72 ms | 屏幕采集 | 取得新帧 F | 尚不可见 |
-| 104 ms | 预处理 | 完成帧的准备，进入就绪队列 | 尚不可见 |
-| 160 ms | 控制器 | 已接受第 80 个 token，冻结这批要读的输入，其中包含 F | 输入批次已经确定 |
-| 160–200 ms | 模型 | 补齐未计算的历史尾部，处理 F 及其来源说明 | 不使用旧 logits 采样 |
-| 200 ms 起 | 解码器 | 用新前缀预测第 81 个 token | 首次有可能利用 F |
+| 时间 | 发生的事情 | 该时刻的影响 |
+| --- | --- | --- |
+| 190 ms | 开始计算第 80 个 token | 当前步已有固定前缀 |
+| 200 ms | 5 FPS 录屏取到 F | 历史不变 |
+| 204 ms | F 就绪并可供调度器使用 | 停止发出这条序列的新普通解码步 |
+| 210 ms | 确认第 80 个 token，冻结本批输入 F | 保留第 80 个 token 的原始 ID |
+| 236 ms | 新用户文字 U 就绪 | 本批已冻结，U 排队 |
+| 250 ms | 读完 F，用末位置 logits 采样第 81 个 token | 首次可以利用 F。随后接纳 U |
+| 270 ms | 读完 U，采样第 82 个 token | 同时可以利用 F 和 U |
+| 290 ms | 没有新输入，完成第 83 个 token | 按原历史继续生成 |
 
-F 在可用时已有 128 ms 帧龄，其中预处理 32 ms、等服务点 56 ms、读入 40 ms。若用户文字在 178 ms 就绪，本轮预填充已经开始，按首版协议只能等下一次服务。若恰好接着生成满 8 个 token，下一次服务点在 360 ms。可见时间还要加上下一批的处理开销。点击实际生效还要再经过动作生成、解析、派发和应用处理。
+F 的帧龄是 50 ms，其中准备与传输 4 ms、等待安全边界 6 ms、服务到第一个可用样本 40 ms。文字从就绪到第一个可用样本需要 34 ms。它不用等下一次屏幕采集。如果策略原本正在等待，任何符合等待条件的输入也可以直接唤醒它。
 
 ### 2.1 三个长度要分开记
 
@@ -66,56 +68,48 @@ $$
 
 ### 2.2 动作完成的时刻
 
-首版让调用端按顺序消费流式返回的 token ID。在一个短请求内，解析器一旦得到完整可执行动作，就记录该动作被接受的时间，通过执行器提交。只在当前服务点之前已就绪的回执才能进入这一轮观测。若返回接口只能一次交付整段，则以实际整段返回时间记派发延迟。不能把尚未交给执行器的动作回填到更早的时刻。
+首版让调用端按顺序消费流式返回的 token ID。解析器一旦得到完整可执行动作，就记录该动作被接受的时间，通过执行器提交。只在当前服务点之前已就绪的回执才能进入这一轮观测。若返回接口只能一次交付整段，则以实际整段返回时间记派发延迟。不能把尚未交给执行器的动作回填到更早的时刻。
 
 若任务协议要求刚提交的动作之后必须等一个回执，就在该提交边界结束这段生成。对允许并行的动作，可以在回执到达之前继续生成。若一个 token 含有结束符和下一段的开头，保留整个 token 和字节游标。通过字符串截断再分词会破坏采样记录。
 
-## 3. 一条能实现的控制循环
+## 3. 采集和决策分别推进
 
-屏幕采集、文字接收和作业管理独立运行。控制器独占本条轨迹的前缀，采样服务只负责在该前缀下继续生成。下面是接口伪代码。`generate` 表示一段流式调用，`accepted` 只包含已确认的策略 token。
+下方伪代码描述首版逻辑。时钟、解码器和外部进程独立推进。`step` 代表引擎内部的单次决策，可以跨越多个内部预填充块。整个任务对调用者只暴露一条输出流。
 
 ```python
-while episode.live():
-    batch = inbox.snapshot_ready(clock.now(), visual_limit=1)
-    suffix = processor.encode_new_events(batch, layout=history.layout)
-    history.append_external(suffix)             # 不送入动作解析器
-    request = backend.prepare(history, policy_version, generation_id)
-    audit.record_prefill(request, batch, clock.now())
-    if clock.expired():
-        break
+async def capture_screen(clock, fps):
+    start = clock.monotonic()
+    for i in ticks_without_backfill(start, fps):
+        await clock.sleep_until(start + i / fps)
+        frame = grab_screen_with_timestamp()
+        preprocess_and_publish_async(frame)
 
-    for token in request.generate(limit=B, sampling=sampling_state):
-        if token.generation_id != generation_id:
-            audit.record_stale(token)
-            continue
-        if clock.expired():
-            request.close()
+async def run_policy(episode):
+    while episode.live():
+        if episode.waiting:
+            await wake_on_event_timer_or_deadline(episode)
+        if episode.expired():
             break
-        history.accept_once(token.id, token.index, token.logprob)
-        for operation in parser.consume_new_bytes(token):
-            executor.submit_once(operation, clock.now())
-        if protocol.ends_span(token, parser):
-            request.end_span()
+        batch = inbox.freeze_ready(max_frames=1)
+        suffix = encode_new_events(batch, history.media_layout)
+        token = await backend.step(history, suffix, episode.policy_version)
+        if token.missed_deadline:
+            audit.record_late_result(token)
             break
-
-    audit.record_stop_reason(request)
-    generation_id += 1
-    if context.needs_rebuild() and parser.at_request_boundary():
-        history = rebuild_from_visible_state(history, drafts, visible_receipts)
-
-outcome = verifier.read_state_at(deadline)
+        history.record_decision(batch, suffix, token)
+        for operation in parser.consume_once(token):
+            executor.submit_once(operation)
+        if token.terminal:
+            break
+    return verifier.read_state_at(episode.deadline)
 ```
 
-实现时 `accept_once` 必须能区分本次实际新增的 token 和重复投递。伪代码假定适配器已把累计流转换成去重后的增量。若收到与已确认位置内容不一致的结果，停止该轨迹并保留诊断记录。`prepare` 和首次采样可能由一次后端调用合并执行，记录真实的边界和计时精度，不能把客户端收到首个 token 的时间直接称作预填充完成时间。
+- 采集线程按绝对时点工作，跳过的采样时刻进入日志。媒体预处理完成后才发布。日志、回执和用户文字有各自的生产者。入口要保留真实来源和顺序。
+- 在单步执行期间只排队，不能改变当前读入的内容。没有观测的普通步直接延续解码。已有观测的步读完完整后缀后采样一次。两条路径都记录同一份策略轨迹。
+- 控制器的逻辑响应可以跨越多个物理请求。只有确有输入或其他明确原因才需要切换。重建时不重新渲染历史，不人为补 EOS，也不重发已经执行的动作。
+- 动作提交后，回执按实际就绪时刻入队。截止后完成的动作不能提前计入奖励。硬停止独立于普通决策循环，可以取消后端并隔离迟到结果。
 
-- 正常长度截断仅归还控制权，不能强制补入 EOS、角色切换或工具结束符。真正由策略采到的结束 token 仍按既定协议处理。
-- 队列为空就沿原前缀继续。可以在后端内部合并连续空轮询，保留规定的检查机会。不要为满足某个会话 API 人为添加输入。
-- 后端断线后，用新的请求代次恢复已确认前缀。拒绝旧代次的迟到输出。命令采用任务 ID、操作序号和目标修订号区分。点击已发出但回执丢失时先核对桌面状态，无法确认则标记效果未知，不能盲目重按。
-- 截止时按实际可观察到的状态验收。已经采样但尚未闭合的动作保留策略分数。超过截止才完成的作业不能追溯为按时成功。时钟、截止判断和执行器应共享同一时间基准。
-
-## 4. 对照实际推理框架
-
-把四种容易混淆的能力分开。输出流式返回让客户端提前看到文字。[Chunked prefill](https://docs.vllm.ai/en/latest/configuration/optimization/) 改变一个长输入如何分批计算。[前缀缓存](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/) 可以省去部分重复计算。DuplexCUA 需要的额外保证是，给定一段已经采样的输出，能在保留它的前提下把新证据加入下一次采样的条件。前三种功能单独都不能提供这条保证。
+## 4. 模型与推理后端
 
 ### 4.1 Qwen 的原生前向计算
 
@@ -127,81 +121,38 @@ outcome = verifier.read_state_at(deadline)
 
 首版把连续屏幕流作为带时间戳的单帧图像送入原生图像处理器。这样每帧都可以独立追加。若使用短视频片段，必须等片段末帧实际到达，冻结整段表示后再追加。不能在新帧到达后重新编码一个不断增长的视频，让旧时间点的视觉表示悄悄读到未来。单帧可能错过短暂运动，视频片段则要付出成段等待时间。两种协议的采集、可用时刻和视觉位置数需要分别记录。
 
-### 4.2 vLLM 的两条路径
+### 4.2 为什么优先接入调度器
 
-所查提交为 `da61df22`。[模型注册表](https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/model_executor/models/registry.py#L655-L662)将 Qwen4 MoE 的条件生成类映射到 Qwen4Exp。[多模态实现](https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/models/qwen4_exp/nvidia/model.py#L1059-L1074)声明需要原始输入 token。这些是选择它作为首个接入对象的依据之一。端到端接续能力仍需独立确认。
+[输出流式返回、分块预填充](https://docs.vllm.ai/en/latest/configuration/optimization/)和[前缀缓存](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/)分别影响返回时机、工作分配与重复计算。接纳新观测还要求模型下一次采样的条件序列正确，并且控制器能保留半写的请求。
 
-**我会先接普通短请求。** 控制器保存唯一可信的历史，每次提交当前完整输入，允许后端自行命中前缀缓存。使用 [TokensPrompt](https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/inputs/llm.py#L63-L118) 这一类支持 token ID 与媒体输入的接口，并在[核心请求形成处](https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/v1/engine/input_processor.py#L572-L606)核对实际的 `prompt_token_ids`、媒体位置和身份。未经展开的视觉占位符与后端展开后的模型位置属于不同表示，要保存两者的映射。不要把已经展开的视觉块再交给处理器展开一次。
-
-[通用多模态处理器](https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/multimodal/processing/processor.py#L2051-L2084)优先按 token 匹配占位符，未匹配时存在解码成文本再编码的回退路径。这段源码说明有必要做输入核对，不能据此推断 Qwen 的每帧都会走回退。如果原有代码 ID 被改写，需要在处理器之后接入，或回到完整前缀前向计算。避免用重新渲染的聊天消息做训练记录。
-
-**带流式输入的请求要另行审查。** [AsyncLLM 的异步输入](https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/v1/engine/async_llm.py#L635-L718)能接收分块输入。继续追踪到调度器会看到三个具体行为。
-
-1. [请求仍在运行](https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/v1/core/sched/scheduler.py#L3479-L3491)时，新块进入队列。只有已经等待下一块的请求才直接更新。
-2. [当前生成段停止](https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/v1/core/sched/scheduler.py#L3280-L3306)后，调度器处理已经排队的块。因此，将一帧送给异步生成器不意味着它已经参与下一 token 的计算。
-3. [拼接下一个块](https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/v1/core/sched/scheduler.py#L2153-L2194)时，该路径舍弃上一块最后采样的 token，还可能因为总长度超限丢弃更新。若段尾恰好是普通代码 token，解析器与模型前缀就可能分叉。这个行为限定在所查提交的可续接路径。它不能推广到普通生成请求。
-
-因此，简单把该流式接口设为每次生成一个 token 并不能建立我们的协议。未来若走这条路径，需要把“长度暂停”与“模型采到终止符”分开处理，还要验证待计算的尾 token、模型状态、媒体偏移和动作游标一致。
-
-### 4.3 SGLang 的会话路径
-
-所查提交为 `a17d751d`。[顶层 session_id](https://github.com/sgl-project/sglang/blob/a17d751d3d1a104852e75f849ce2d2abe8009a26/python/sglang/srt/managers/io_struct.py#L231-L240)只给请求提供稳定身份。提示重建由会话参数和会话控制器处理。
-
-- [会话控制器](https://github.com/sgl-project/sglang/blob/a17d751d3d1a104852e75f849ce2d2abe8009a26/python/sglang/srt/session/session_controller.py#L247-L278)会拒绝对仍有活动请求的流式会话做普通追加。一般会话也会检查被追加的请求是否完成。
-- 对已完成的短请求，[输出尾部合并](https://github.com/sgl-project/sglang/blob/a17d751d3d1a104852e75f849ce2d2abe8009a26/python/sglang/srt/session/session_controller.py#L111-L167)会考虑最大生成长度和实际完成长度，随后拼入新输入。[媒体继承](https://github.com/sgl-project/sglang/blob/a17d751d3d1a104852e75f849ce2d2abe8009a26/python/sglang/srt/session/session_controller.py#L328-L346)另有边界限制。因此可考虑先结束短请求，再使用会话追加。
-- [调度器](https://github.com/sgl-project/sglang/blob/a17d751d3d1a104852e75f849ce2d2abe8009a26/python/sglang/srt/managers/scheduler.py#L1583-L1589)对混合状态模型的历史共享检查能否保存精确位置的状态。[多模态预处理](https://github.com/sgl-project/sglang/blob/a17d751d3d1a104852e75f849ce2d2abe8009a26/python/sglang/srt/managers/tokenizer_manager.py#L1806-L1816)还可能替换请求的输入 ID。会话复用能节省多少开销需要另行验证。
-
-| 决策 | 选择 | 何时换路线 |
+| 后端 | 需要注意的源码行为 | 建议路径 |
 | --- | --- | --- |
-| 正确性参照 | 原生处理器加不带跨调用缓存的完整前缀前向计算 | 始终保留，用于定位第一次出现偏差的位置 |
-| 首个服务适配器 | vLLM 普通短请求，控制器持有精确前缀 | 若无法保持 ID 或状态，换底层接入点 |
-| 减少跨请求开销 | 在通过相同前缀检查后考虑 SGLang 已完成会话的追加，或原后端的精确缓存 | 由重算比例、排队时间和可恢复状态决定 |
-| 更低接纳延迟 | 在现有调度器的已确认 token 边界增加暂停、追加、续写支持 | 短请求开销确实影响目标、且可验证状态时才做 |
-| 训练适配 | 自定义 verl AgentLoop，把完整轨迹转为训练输入 | 内置工具回合无法表达中途插入时，保留自定义轨迹记录 |
+| [vLLM V1](https://github.com/vllm-project/vllm/blob/fa2e5caf21f46a94ebe991e8576902854cba4725/vllm/v1/core/sched/scheduler.py#L806-L818) | 调度位置与在途状态分开记录。现有[流式会话更新](https://github.com/vllm-project/vllm/blob/fa2e5caf21f46a94ebe991e8576902854cba4725/vllm/v1/core/sched/scheduler.py#L2153-L2199)会删除上一块最后的采样 ID | 在 `schedule` 前为目标请求设让出标记，结算旧步后按完整前缀重绑。保留最后一个真实 token |
+| [SGLang SRT](https://github.com/sgl-project/sglang/blob/a79c000d40c31e03dc9ce0a0616e003cf50fdb88/python/sglang/srt/managers/scheduler.py#L2456-L2489) | 活动的流式会话[拒绝直接追加](https://github.com/sgl-project/sglang/blob/a79c000d40c31e03dc9ce0a0616e003cf50fdb88/python/sglang/srt/session/session_controller.py#L247-L278)。解码行的[单位置转换](https://github.com/sgl-project/sglang/blob/a79c000d40c31e03dc9ce0a0616e003cf50fdb88/python/sglang/srt/managers/schedule_batch.py#L1536-L1569)无法表达整帧 | 取出活动行，保持单一归属，用 `P + Y + O` 重建并走真正的多位置 `EXTEND` |
 
-### 4.4 如果将来要改调度器，改到哪一层
-
-要支持每个已确认 token 后都检查队列，可以在调度器完成一步采样、下一步尚未入队时提供请求级服务点。只暂停这一条序列。先明确哪些 token 已采样并可见，哪些已经写入全部原生状态，哪些仍在异步执行。让过期工作失效，按第 2 节只计算未覆盖的尾部和新观测。随后更新长度、视觉占位区间、位置以及可复用的缓存标记，再恢复调度。其他任务可继续参与批处理。
-
-这一扩展不改变 Transformer 的参数结构。它会影响调度、缓存管理和观测延迟。若在途工作不能安全撤销，就等它形成已确认边界再接纳输入，诚实记录额外等待。即使服务点细到单 token，屏幕采样、视觉编码和预填充仍然有成本。
+正确性参照使用原生完整前缀前向计算。持续服务时，缓存命中越少，处理一帧的真实成本越容易随历史长度增长。先验证 ID、位置、采样概率和动作，再决定复用路径。详见[两个调度器的逐函数改造设计](scheduler-design.zh-CN.md)。
 
 ## 5. 5 FPS 的输入能不能跟上 2,000 个代码 token
 
-每 200 ms 截取一帧只决定采集速率。定义 $a$ 为采集帧率，$f$ 为实际接纳帧率，$r$ 为每秒生成 token 数，$d$ 为每个输出 token 的占用时间，$p$ 为单帧对解码关键路径增加的耗时，$h$ 为每次短请求的其他固定开销，后三者均按秒计。与解码真正并行的图像准备只影响就绪时间，它带来的阻塞或竞争才进入 $p$。不要重复计费。
-
-假设连续生成长代码、每段恰好 $B$ 个 token、每段至多接纳一个新帧、没有其他停顿。每秒需要处理 $r/B$ 次请求。由可用时间和接纳次数得到
+设 $a$ 为每秒采集帧数，$f$ 为每秒实际接纳数，$r$ 为每秒生成的策略 token 数。假定只有单帧更新、每次接纳一帧、无其他阻塞，普通一步耗时 $d$ 秒，读一帧直至得到首个样本总计 $s$ 秒。每秒 $r$ 个样本中，有 $f$ 个直接由读帧的最后位置产生，剩下 $r-f$ 个由普通解码产生。
 
 $$
-r(d+h/B)+fp\leq1,\qquad f\leq\min(a,r/B).
+(r-f)d+fs\leq1,\qquad f\leq\min(a,r),\qquad r\leq\frac{1-f(s-d)}{d}.
 $$
 
-若每次都读一个帧，需要每帧至少完成 $B$ 个输出 token 并支付一次调用开销，所以
+全部接纳的必要条件是 $as\leq 1$。真实部署还会受到输入抖动、文字、日志、显存、排队和长历史重算影响。若另用单帧增量开销 $p$ 计时，则 $p=s-d$。两种记法不能重复收费。
 
-$$
-f\leq \min\left(a,\frac{1}{Bd+h+p}\right).
-$$
+设 $a=f=5$、$d=20$ ms。下面的表采用满负荷稳态算例，忽略起止相位，未使用硬件实测值。
 
-**读全 5 FPS 至少要求 $Bd+h+p\leq 200$ ms。** 这只是当前单帧协议下的必要条件。若提前结束某些段、在一个批次里读多帧或允许并发解码，需要重写相应约束。
+| 一帧连同首个样本的总时间 | 每秒输出 | 每 200 ms 平均 token 数 | 生成 2,000 个 token | 期间接纳帧数 |
+| ---: | ---: | ---: | ---: | ---: |
+| 40 ms | 45 | 9 | 约 44.4 s | 约 222 |
+| 60 ms | 40 | 8 | 50 s | 250 |
+| 120 ms | 25 | 5 | 80 s | 400 |
 
-暂取 $d=20$ ms、$h=0$，即纯生成速度按 50 token/s 计算。先看假设每个服务点都有一帧可读的情形。约定每段支付一次读帧开销，忽略起止相位差异。写完 2,000 个 token 只计算代码本身，无其他动作和日志。
+中间一行每个周期共 200 ms。读图并采到首个 token 占 60 ms，剩下 140 ms 恰好可以执行 7 个普通步。**8 是在这些假设下算出来的平均产量。输入触发条件始终是事件是否就绪。**
 
-| 每段 token 数 | 单帧耗时 | 每段耗时 | 代码总时长 | 期间采集 | 接纳 | 未进入前缀 | 视觉位置按 256/帧计 |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 8 | 40 ms | 200 ms | 50 s | 250 | 250 | 0 | 64,000 |
-| 16 | 40 ms | 360 ms | 45 s | 225 | 125 | 100 | 32,000 |
-| 8 | 100 ms | 260 ms | 65 s | 325 | 250 | 75 | 64,000 |
-
-**第一行没有余量。** 只要每段再增加 10 ms 的调度成本，一段就需要 210 ms，最高接纳速率降至约 4.76 FPS。维持每秒 5 帧的必要条件变成 $B\leq7$。若单帧耗时为 100 ms、其他开销为零，必要条件是 $B\leq5$。若单帧就占满 200 ms，接纳所有帧会耗尽这条串行路径的时间预算。
-
-**第二行写完得更快，但可能漏掉整个弹窗。** 画面在 360 ms 的段内出现又消失，即使采集到了，服务点只选最近帧也可能看不到它。如果信息只在两次采集之间出现，连录屏都无法获取。两种失败原因需要分别计数。
-
-另一个容易忽略的成本来自历史重算。第一行只算新增位置，约为 64,000 个视觉位置加 2,000 个策略位置。若 250 次短请求都从头计算，每次增加 256 个视觉位置和 8 个策略位置，第一次请求从第一帧开始，输入位置总量约为
-
-$$
-\sum_{i=1}^{250}\left(256i+8(i-1)\right)=8{,}281{,}000.
-$$
-
-这还没算固定提示词、来源标签和返回日志。这是重复处理的位置数，不能直接换算为 GPU 时间。完整前缀方案适合定义正确性。要在长会话中接近表中的理想时钟，需要真正复用前缀状态，或者缩短上下文。缓存命中率、复用长度和真实前缀重算时间必须单独记账。
+如果每帧占 256 个视觉位置，中间一行使用 64,000 个视觉位置，再加上约 2,000 个输出位置、提示词和回执。若每次读画面时必须完整重算历史，其累计处理量可能远大于新增位置数。实务上应记录每次计算的前缀长度、命中长度和重算耗时，并把真实开销加到时钟里。
 
 ### 5.1 队列和长上下文
 
@@ -226,7 +177,7 @@ $$
 | 层次 | 一条轨迹中至少要能还原的内容 |
 | --- | --- |
 | 运行清单 | 模型、分词器、处理器、后端与行为权重版本，采样设置、上下文限制、时钟规则 |
-| 事件 | 来源、顺序、原始载荷引用、媒体哈希、采集与就绪时间、选入批次、预填充完成时间、未接纳原因 |
+| 事件 | 来源、顺序、原始载荷引用、媒体哈希、采集与就绪时间、接纳批次、预填充完成时间、首个有效样本时刻、未接纳原因 |
 | 因果序列 | 上下文段 ID、实际原始与展开 ID 的对应关系、各段来源、媒体网格和位置、插入点、重建前缀 |
 | 策略选择 | 每个采样 ID 及索引、实际行为概率、采样限制和语法状态、停止原因、所依据的前缀 |
 | 动作与效果 | 解析器状态、草稿版本、操作 ID、派发、执行器确认、实际生效、首次可见回执和结果 |
@@ -244,11 +195,11 @@ $$
 
 ### 6.2 后端返回的 logprob 是否就是行为概率
 
-[vLLM 所查版本的配置](https://github.com/vllm-project/vllm/blob/da61df22d822ac5e9fd3acbf068bcbf783ecacee/vllm/config/model.py#L330-L339)默认使用 `raw_logprobs`，还区分 `processed_logprobs`。温度、top-k、top-p 或其他处理会改变实际采样分布。把生成结果作为下一次请求的提示词后重算 `prompt_logprobs`，也不能直接恢复上一次带采样约束的行为概率。
+[vLLM 所查版本的配置](https://github.com/vllm-project/vllm/blob/fa2e5caf21f46a94ebe991e8576902854cba4725/vllm/config/model.py#L330-L339)默认使用 `raw_logprobs`，还区分 `processed_logprobs`。温度、top-k、top-p 或其他处理会改变实际采样分布。把生成结果作为下一次请求的提示词后重算 `prompt_logprobs`，也不能直接恢复上一次带采样约束的行为概率。
 
 例如一个位置只有两个允许的候选，处理前概率为 0.8 和 0.2。温度取 2，其他变换关闭，归一化后两者变为 2/3 和 1/3。如果实际采到第一个候选，行为对数概率应为 $\log(2/3)$。记录 $\log(0.8)$ 会让同权重回放出现人为偏差。
 
-第一版建议关闭不必要的分布变换和跨段惩罚，保存原始选择与实际采样概率。需要约束解码时，显式恢复语法状态、采样支持集与归一化方式。短请求会把先前输出变成新请求的提示部分，任何只统计“本请求已生成 token”的惩罚都可能在边界意外清零。应当按逻辑响应恢复这些状态，或者禁用相应功能。
+第一版建议关闭不必要的分布变换和跨段惩罚，保存原始选择与实际采样概率。需要约束解码时，显式恢复语法状态、采样支持集与归一化方式。若物理重绑把先前输出折入新请求的提示，任何只统计“本请求已生成 token”的惩罚都可能在边界意外清零。应当按逻辑响应恢复这些状态，或者禁用相应功能。
 
 ## 7. 进入训练之前需要满足什么条件
 
@@ -256,7 +207,9 @@ $$
 
 | 构造条件 | 必须成立的事实 | 若不成立，先排查 |
 | --- | --- | --- |
-| 不加观测，仅在第 80 个 token 分段 | 原始 ID、位置和第 81 个 token 的条件概率与连续前缀一致到既定数值容差 | 自动补 EOS、前缀重编码、采样器重置 |
+| 空闲策略收到用户消息 | 消息可唤醒调度器，无需先生成 token | 只在解码结束时检查事件 |
+| 输入为空、持续解码 | 不出现周期性的物理切换或强制消息 | 误把采样长度当成计时器 |
+| 不加观测，诊断时在第 80 个 token 重绑 | 原始 ID、位置和第 81 个 token 的条件概率与连续前缀一致到既定数值容差 | 自动补 EOS、前缀重编码、采样器重置 |
 | 第 80 个 token 后插入文字或单帧 | 前 80 个 token 的输入不变，第 81 个目标由更新后的末位置预测 | 旧 logits、未来信息、掩码偏移 |
 | 插入点位于未闭合字符串或多字节字符内 | 操作字节完整，外部文本不会变成程序 | 字节解码器重置、先转字符串再拼接 |
 | 预填充中途收到第二条消息 | 第二条消息最早只能出现在下一次冻结的批次中 | 队列快照被后来的任务修改 |
@@ -264,6 +217,6 @@ $$
 | 视觉缓存丢失或发生上下文重建 | 重算与该段真实记录一致，旧决策不重复计分 | 媒体顺序、混合状态、重建提示 |
 | 时间刚好跨越截止线 | 按时状态决定奖励，迟到效果保留在诊断里 | 采样、派发、完成、回执时钟混淆 |
 
-实现顺序建议从可回放的轨迹格式开始，随后做原生完整前缀参照、短请求服务适配、桌面异步执行和训练侧还原。数值检查应先在相同精度和形状下确定正常误差范围，再单独检查插入后的第一个 token、普通段内 token 和重建后的首个 token。相同随机种子下生成的最终文本相似，无法替代逐位置检查。
+实现顺序建议从可回放的轨迹格式开始，随后做原生完整前缀参照、时间驱动的调度与恢复、桌面异步执行和训练侧还原。数值检查应先在相同精度和形状下确定正常误差范围，再单独检查插入后的第一个 token、普通段内 token 和重建后的首个 token。相同随机种子下生成的最终文本相似，无法替代逐位置检查。
 
 **最小交付标准是能解释每一次选择。** 随机挑一条真实轨迹中的任意策略 token，系统都应该能还原它已经读到了哪几条消息、当时还有哪些作业在运行、提示中包含哪些历史、动作已经产生哪些实际效果，以及当时为何给这个 token 记录了这个概率。做到这一步，才有依据把后续收益归因于策略学习。

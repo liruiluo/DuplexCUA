@@ -1,4 +1,4 @@
-\section{Streaming Rollout Engine}
+\section{Time-Driven Rollout Engine}
 \label{sec:architecture}
 \begin{figure*}[t]
 \centering\includegraphics[width=\textwidth]{figures/architecture.pdf}
@@ -9,21 +9,28 @@
 \subsection{The checkpoint is the constraint}
 We select the released \mbox{Qwen4-35B-A3B} checkpoint as the reference design. It is a post-trained causal model with a vision encoder and a hybrid stack of Gated DeltaNet and Qwen Sparse Attention blocks \citep{qcard,qconfig}. We keep its visual encoder, multimodal projection, decoder blocks, routing, positional scheme, vocabulary, and output head. We introduce no new trainable modules, special token IDs, or pretraining phase. SFT and RL update existing decoder parameters. We initially hold the visual stack and token embeddings fixed.
 
-One logical response can span many inference calls (Figure~\ref{fig:rollout}). The controller owns the exact prefix, parser, and job ledger. It requests at most $B$ new tokens per call, then admits ready evidence before continuing the same response. A length limit returns control without inserting an end-of-turn token. A single forward pass over the complete prefix defines the reference for cached execution. Appendix~\ref{app:engine} describes the required backend behavior.
+The controller owns one ordered prefix, a parser, and a job ledger (Figure~\ref{fig:rollout}). Capture follows a clock. The decoder runs until an event needs service. An unfinished program can span many updates without an artificial turn ending.
 
-\subsection{Admitting an observation}
-The computer emits packets with a source, sequence number, capture time, and payload. Each user message, video segment, and process receipt can become ready independently. We initially encode sampled screenshots as individual images. A video clip becomes eligible only after its last frame arrives. Adding a frame must never change an earlier visual span. We distinguish capture $u_i$, readiness $r_i$, and completion of observation prefill $v_i$. Only the last event puts the packet into the usable model prefix.
+\subsection{When an observation becomes visible}
+At capture rate $a$, screen samples are due at $u_i=u_0+i/a$. Typed messages and process receipts arrive independently. A packet becomes ready at $r_i$ when the scheduler can use its prepared inputs. We start with individual images. A clip must wait for its last frame. Later frames cannot alter an earlier representation.
 
-The decoder commits sampled tokens in order. At an eligible boundary it may pause, append a batch of ready packets, and prefill that suffix. It then samples from the resulting logits. A packet becoming ready mid-step cannot change a token already sampled. Environment time advances throughout prefill. Capture and background work can overlap with decoding, although the decoder processes the resulting sequence in order.
+When a packet is ready, stop issuing further decode work for that sequence. Resolve work already in flight. At the first safe boundary $b_i$, freeze a bounded batch of ready inputs. Process the uncomputed prefix tail and the batch, then sample from the final logits at $v_i$. Inputs arriving during this step wait for the next boundary. An idle policy can wake directly on an event. No minimum output length is required.
 
-Let $P$ be the initial prompt, $y_k$ a policy token, and $O_k$ the batch of observations and protocol text prefixed immediately before sampling $y_k$. The batch may be empty. Within a context segment, the policy reads
+For an admitted packet, the age at first use is
+\begin{equation}
+ v_i-u_i=(r_i-u_i)+(b_i-r_i)+(v_i-b_i).
+ \label{eq:age}
+\end{equation}
+These terms measure preparation and delivery, waiting for admission, and service through the first conditioned decision. The desktop keeps running throughout. An action may take effect later.
+
+Let $P$ be the initial prefix, $y_k$ a sampled token and $O_k$ the observation batch admitted for that decision, empty if no update is due. Within one context segment,
 \begin{align}
  H_1 &= P\oplus O_1, \nonumber\\
  H_k &= H_{k-1}\oplus y_{k-1}\oplus O_k,\qquad k>1, \nonumber\\
  y_k &\sim \pi_\theta(\cdot\mid H_k).
  \label{eq:prefix}
 \end{align}
-Here $\oplus$ appends native text tokens or processed visual spans with their associated metadata. The decoder has one causal history. The event queue is an ordinary runtime data structure. Its pending contents are invisible to the model.
+The operator $\oplus$ appends native tokens or processed media with their metadata. Queued packets remain invisible.
 
 \subsection{Keeping the action intact}
 Every span carries an origin in the runtime log. The policy sees explicit source descriptions encoded with the existing vocabulary. The parser consumes only the policy subsequence, using a streaming byte decoder for incomplete character boundaries. Let $E$ remove all externally supplied spans and concatenate the remaining policy bytes in order. For a partial request $a$, observation $o$, and policy continuation $b$, the parser satisfies
@@ -38,8 +45,8 @@ In Figure~\ref{fig:architecture}, a pending edit ends just before a title positi
 We separate three states. An \emph{incomplete request} lives in the parser. A complete \emph{draft edit} changes a private, addressable buffer. A \emph{submission} can change a file, send a key, or start a job. We recommend small reversible edits for long code outputs so an update need not wait through a large indivisible submission. Receipt of an update neither closes a request nor cancels a running job. A late message inside the last few bytes of a direct click may still come too late to change it.
 
 \subsection{Bounding the stream}
-The screen is sampled at a fixed cadence. The initial schedule admits at most one ready frame per generation span. User and process packets retain source order. Under overload, the reference queue coalesces pending screen frames and records drops. It never discards user instructions to admit another frame. These rules bound resource use without assigning semantic urgency. The actor may request a closer crop, wait for an event, or continue with the current evidence.
+Each admission can include one frame, the newest available. The queue logs superseded frames and preserves ordered user messages and receipts. One frozen batch yields a policy decision before another batch is taken. The actor can request a crop, wait, or continue working. No rule assigns semantic urgency.
 
-At $f$ admitted frames per second and $m$ visual positions per frame, $T$ seconds consume about $fmT$ positions before any text or action history. Appendix~\ref{app:engine} shows how the span length $B$ limits the rate $f$ during a 2,000-token edit.
+At $f$ admitted frames per second and $m$ positions per frame, $T$ seconds consume about $fmT$ visual positions. Appendix~\ref{app:engine} derives a time budget for a 2,000-token edit.
 
 For long sessions, start a new segment at a complete request boundary. Rebuild its prefix from the active instructions, a deterministic selection of recent evidence and receipts, a bounded view of the draft, and a job ledger. Retain the underlying files for explicit inspection. An unreported job result must stay hidden. The fresh segment requires a new forward pass. We never assume that deleting old cache entries removes their influence from a recurrent state. Appendix~\ref{app:runtime} specifies failure and overflow handling.

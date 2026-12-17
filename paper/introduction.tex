@@ -1,7 +1,7 @@
 \section{Introduction}
 \begin{figure*}[t]
 \centering\includegraphics[width=\textwidth]{figures/rollout.pdf}
-\caption{\textbf{DuplexCUA from observation to policy update.} While the desktop runs, one Qwen sequence alternates between reading ready packets (green) and generating short spans (blue). The parser retains unfinished actions across these spans. A submitted job can return evidence during a later edit. Each rollout uses fixed weights. The learner reconstructs the full sequence and scores only sampled tokens against the task outcome.}
+\caption{\textbf{Time-driven computer use.} The screen clock ticks every 200\,ms in this example. Text and job output arrive independently. Arrows connect events to the first safe opportunity to read them. Green intervals process observations. Blue intervals generate code or actions, with no fixed token count. Only sampled bytes enter the parser. The learner reconstructs each decision after the rollout.}
 \label{fig:rollout}
 \end{figure*}
 
@@ -11,7 +11,7 @@ Waiting for a complete patch delays the correction. Restarting the patch on ever
 
 We define \emph{full-duplex computer use} by two capabilities. A new observation can affect an output already in progress. The policy can also issue actions while earlier jobs remain in flight. The computer keeps running throughout. The agent receives screen video, typed messages, and tool output. It can use a keyboard, pointer, editor, or shell and reply in text. We exclude speech.
 
-Can post-training teach both capabilities while preserving a released Qwen checkpoint's architecture and existing skills? DuplexCUA tracks the origin of each span in one multimodal sequence (Figure~\ref{fig:rollout}). A frame can change the next line of code. Only the model's bytes reach the editor. A private draft lets the policy revise earlier lines before submission.
+Can post-training teach both capabilities while preserving a released Qwen checkpoint's architecture and existing skills? DuplexCUA reads ready inputs on a running clock and tracks each span's origin in one sequence (Figure~\ref{fig:rollout}). A frame can change the next line of code. Only the model's bytes reach the editor. Drafts allow revisions.
 
 Streaming supervised fine-tuning (SFT) teaches this protocol through ongoing edits, delayed receipts, and periods when no change is warranted. Online reinforcement learning (RL) rewards delivery under a running clock. Both stages reconstruct what the model could see at each decision, including time spent reading an update.
 

@@ -33,10 +33,12 @@ There is no bonus for interrupting a job, requesting a frame, or responding imme
 \begin{algorithmic}[1]
 \REQUIRE Initial task $x$, schedule $\omega$, policy $\theta_0$, $K\geq 2$
 \FOR{each of $K$ independently reset rollouts}
-  \STATE Initialize one prefix, a parser, drafts, and job handles
+  \STATE Start timed capture, event listeners, and a live policy
   \WHILE{the task is live and time remains}
-    \STATE Set $O_k$ to a ready batch at a service boundary, or $\emptyset$ between boundaries
-    \STATE Process any pending token and $O_k$
+    \STATE Resolve outstanding work for this sequence
+    \STATE If waiting, wake on an event, timer, or deadline
+    \STATE Freeze ready inputs as $O_k$ or use $\emptyset$
+    \STATE Process the pending prefix tail and $O_k$
     \STATE Charge elapsed time and recheck the deadline
     \IF{a policy decision is still possible}
       \STATE Sample a token and record its ID and log probability
@@ -69,6 +71,6 @@ Under a calibrated training clock, assume that service times and environment tra
 Conditional on the task and schedule, the other rollouts are independent of the current policy draw. Their mean return therefore multiplies a score of conditional expectation zero. Each rollout needs its own mutable desktop. Sharing a live process between samples would invalidate this argument, particularly if one policy could cancel another's job.
 
 \subsection{Replaying what the model actually read}
-A final chat transcript loses both token provenance and the position of prefill boundaries. The Qwen tokenizer documentation also warns that re-encoding rendered text can change token IDs \citep{qtoken}. We store the exact generated IDs and processor outputs or their reproducible inputs, including media order, grid metadata, positions, and the segment resets.
+A final transcript loses token provenance and admission times. The Qwen tokenizer documentation also warns that re-encoding rendered text can change token IDs \citep{qtoken}. We store the exact generated IDs and processor outputs or their reproducible inputs, including media order, grid metadata, positions, and the segment resets.
 
 For each rollout, reconstruct the behavior policy's chosen-token probabilities before updating its weights. Compare positions immediately after an insertion with the interior of an uninterrupted generation. A discrepancy localized to the first resumed token can indicate that sampling used stale logits. A discrepancy after a rebuild can indicate that the replay kept state that the live policy had lost. Appendix~\ref{app:replay} derives the equivalence condition and gives a concrete trace.

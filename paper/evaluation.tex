@@ -33,8 +33,7 @@ Start with a blocking tool loop. Then let jobs proceed asynchronously while hold
 Evaluate the released checkpoint, an SFT checkpoint, and its online continuation under the same prompt, scheduler, and tools. Include an equal-budget continuation on ordinary static tasks and a supervised continuation using the same task pool. Compare compute and interaction budgets explicitly. If only better scheduling helps, the study has identified a runtime gain. A gain from online RL requires improvement over the streaming SFT policy using the same runtime.
 
 \paragraph{Resource limits.}
-Vary the visual payload per batch and the number of decode steps between service opportunities. Measure the fraction of elapsed time used by observation prefill, queue delay, and drops. A separate comparison may allow the same policy to request additional crops or change the next sampling interval through ordinary tool arguments. This evaluates learned resource allocation without adding a routing head.
-
+Vary capture rate, visual payload, and service delay. Compare clock-driven admission with polling every fixed number of tokens under matched event streams and budgets. Report the age components in Eq.~\eqref{eq:age}, drops, prefill time, and time to the first correct effect. Analyze policy-requested crops separately.
 
 \subsection{What would constitute evidence?}
 The primary endpoint is the fraction of episodes that meet every active requirement by the deadline. Report an entire success curve over a declared set of deadlines, including timeouts. Secondary measures include preserved prior requirements, avoidable restarts, invalid effects, completed useful subgoals before a job returns, and time to the first correct external effect. An action count alone gives no evidence of useful overlap.

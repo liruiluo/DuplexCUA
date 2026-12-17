@@ -217,7 +217,7 @@ def rollout():
         d.txt(x + 19, 8, title, 8.8, navy, True)
 
     section(1, "1", "Observe")
-    section(126, "2", "Streaming rollout engine")
+    section(126, "2", "Time-driven rollout")
     section(350, "3", "Act")
     # The three sources and their queue.
     d.box(1, 22, 106, 79, "#F4F8FB", grid, 4)
@@ -234,40 +234,46 @@ def rollout():
         d.dot(x, 60, 0.85, teal)
     d.box(9, 81, 15, 12, teal, r=2)
     mid(16.5, 86.7, ">_", 7, white, True, True)
-    for y, msg in [(35, "Screen video"), (61, "User text"), (87, "Tool output")]:
+    for y, msg in [(35, "Screen · 5 Hz"), (61, "User text"), (87, "Tool output")]:
         d.txt(31, y, msg, 7.9, navy, True)
     link(54, 102, 54, 112, teal)
     d.box(1, 113, 106, 33, aqua, "#B6DCD6", 4)
-    mid(54, 124, "Event queue", 8.5, teal, True)
+    mid(54, 124, "Ready queue", 8.5, teal, True)
     mid(54, 136, "Time + source", 7.4, teal)
     link(108, 129.5, 124, 129.5, teal)
-    # Both operations use the same sequence. No auxiliary input path.
+    # Aligned arrows show arrivals and later admissions on the same wall clock.
     d.box(126, 22, 204, 79, "#F5F8FC", "#BACDE2", 4)
-    d.box(126, 22, 204, 22, navy, r=4)
-    d.box(126, 37, 204, 7, navy, r=0)
-    d.txt(134, 33, "Qwen4-35B-A3B", 8.25, white, True)
-    d.txt(322, 33, "Native architecture", 7.2, "#D9E9FA", False, "right")
-    mid(228, 55, "One causal sequence", 8.4, navy, True)
-    for x, w, txt, color, fg in [
-        (133, 40, "Frame", aqua, teal),
-        (176, 46, "Draft", corn, blue),
-        (225, 48, "Update", aqua, teal),
-        (276, 47, "Resume", corn, blue),
+    d.box(126, 22, 204, 21, navy, r=4)
+    d.box(126, 36, 204, 7, navy, r=0)
+    d.txt(134, 32.5, "Qwen4-35B-A3B", 8.1, white, True)
+    d.txt(322, 32.5, "One causal sequence", 7.25, "#D9E9FA", False, "right")
+    X = lambda t: 140 + 0.38 * t
+    d.line(134, 68, 322, 68, steel, 0.7)
+    d.box(134, 79, 188, 13, "#B7D0F4", r=1)
+    for arrival, admit, end, src in [
+        (0, 10, 50, "Frame"),
+        (85, 97, 114, "Text"),
+        (200, 210, 250, "Frame"),
+        (315, 326, 348, "Log"),
+        (400, 410, 450, "Frame"),
     ]:
-        d.box(x, 65, w, 17, color, r=2)
-        mid(x + w / 2, 73.5, txt, 7.4, fg, True)
-    d.line(135, 91, 317, 91, steel, 0.85)
-    link(314, 91, 322, 91)
+        center = X(arrival)
+        mid(center + (4 if arrival == 0 else 0), 50.5, src, 7.2, teal, True)
+        mid(center + (4 if arrival == 0 else 0), 60, str(arrival) + " ms", 6.8, gray)
+        d.dot(center, 68, 1.7, teal)
+        d.arrow(center, 69, X(admit), 78.8, teal, 0.85)
+        d.box(X(admit), 79, X(end) - X(admit), 13, teal, r=0.5)
     d.box(126, 113, 96, 33, aqua, "#B6DCD6", 4)
     mid(174, 124, "Prefill", 8.55, teal, True)
-    mid(174, 136, "Ready packets", 7.45, teal)
+    mid(174, 136, "At a safe boundary", 7.25, teal)
     d.box(234, 113, 96, 33, ice, "#BDCEEA", 4)
     mid(282, 124, "Decode", 8.55, blue, True)
-    mid(282, 136, "Bounded token span", 7.25, blue)
+    mid(282, 136, "Until an update", 7.45, blue)
     link(174, 112, 174, 102, teal)
     link(276, 102, 276, 112, blue)
     link(288, 112, 288, 102, blue)
     link(331, 129.5, 348, 129.5, blue)
+
     # Parser fans out to private or live channels.
     d.box(350, 113, 135, 33, ice, "#BDCEEA", 4)
     mid(417.5, 124, "Action parser", 8.55, blue, True)
@@ -315,59 +321,71 @@ def rollout():
 
 
 def boundary():
-    """One admission, shown on the clock and at the corresponding token positions."""
-    d = Art(140)
+    """An event becomes ready inside a decode step. A second waits during prefill."""
+    d = Art(152)
 
     def mid(x, y, t, size=7.5, c=navy, b=False):
         d.txt(x, y, t, size, c, b, "center")
 
-    d.txt(1, 6, "A   Service time", 8.5, navy, True)
-    d.txt(485, 6, "Illustrative clock in milliseconds", 7.3, gray, False, "right")
-    # The scale is one point per millisecond, starting at x=101.
-    d.txt(1, 26, "Screen packet", 7.8, navy, True)
-    d.txt(1, 50, "Model", 7.8, navy, True)
-    d.txt(163, 26, "Captured at 72", 7.2, teal, True, "right")
-    d.dot(173, 26, 2.5, teal)
-    d.line(173, 26, 205, 26, teal, 1.1)
-    d.dot(205, 26, 2.5, teal)
-    d.line(205, 26, 261, 26, teal, 0.95, "--")
-    mid(205, 16, "Ready at 104", 7.2, teal, True)
-    d.arrow(261, 26, 261, 38, teal, 0.9)
-    d.txt(267, 26, "Admit at 160", 7.2, teal, True)
-    d.txt(354, 26, "First affected token", 7.2, blue, True)
-    d.arrow(348, 26, 311, 38, blue, 0.9)
-    for a, b, c in [
-        (101, 261, "#D7E6F9"),
-        (261, 301, "#BDE9DF"),
-        (301, 321, blue),
-        (321, 461, "#D7E6F9"),
+    d.txt(1, 6, "A   Wall time", 8.6, navy, True)
+    d.txt(
+        485, 6, "Illustrative single-step schedule in milliseconds", 7.35, gray, False, "right"
+    )
+    # 190..290 ms. The first resumed sample uses the final visual readout.
+    x = lambda t: 96 + (t - 190) * 3.76
+    d.txt(1, 31, "Incoming", 7.8, navy, True)
+    d.txt(1, 58, "Model", 7.8, navy, True)
+    d.txt(x(200) - 4, 22, "Capture at 200", 7.3, teal, True, "right")
+    d.line(x(200), 23, x(200), 35, teal, 0.75)
+    d.dot(x(200), 35, 2, teal)
+    d.line(x(200), 35, x(204), 35, teal, 1.2)
+    d.dot(x(204), 35, 2, teal)
+    d.txt(x(204) + 2, 22, "Frame ready at 204", 7.25, teal, True)
+    d.line(x(204), 25, x(204), 35, teal, 0.75)
+    d.line(x(204), 35, x(210), 35, teal, 0.95, "--")
+    d.arrow(x(210), 35, x(210), 45, teal, 1.0)
+    amber = "#8C5605"
+    d.dot(x(236), 35, 2, amber)
+    mid(x(236) + 14, 22, "Text ready at 236", 7.3, amber, True)
+    d.line(x(236), 25, x(236), 35, amber, 0.75)
+    d.line(x(236), 35, x(250), 35, amber, 0.95, "--")
+    d.arrow(x(250), 35, x(250), 45, amber, 1.0)
+    d.txt(x(250) + 6, 34, "Wait for token 81", 7.3, amber, True)
+    for a, b, title, fill, c in [
+        (190, 210, "Decode 80", "#D7E6F9", blue),
+        (210, 250, "Read frame → 81", "#BDE9DF", teal),
+        (250, 270, "Read text → 82", "#FFE7B9", amber),
+        (270, 290, "Decode 83", "#D7E6F9", blue),
     ]:
-        d.box(a, 40, b - a, 20, c, r=0)
-    for a in (101, 321):
-        for x in range(a + 20, 261 if a == 101 else 461, 20):
-            d.line(x, 40, x, 43.5, white, 1)
-            d.line(x, 56.5, x, 60, white, 1)
-    mid(181, 50, "Decode 73–80", 7.7, blue, True)
-    mid(281, 50, "Prefill", 7.35, teal, True)
-    mid(311, 50, "81", 7.4, white, True)
-    mid(391, 50, "Decode 82–88", 7.7, blue, True)
-    for t in [0, 160, 200, 360]:
-        d.line(101 + t, 60, 101 + t, 63, gray, 0.7)
-        mid(101 + t, 69, str(t), 7.2, gray)
-    d.line(1, 79, 485, 79, grid, 0.85)
-    d.txt(1, 90, "B   Causal order", 8.5, navy, True)
-    d.txt(485, 90, "Span widths are schematic", 7.3, gray, False, "right")
-    d.txt(1, 110, "Prefix", 7.8, navy, True)
-    d.txt(1, 132, "Loss mask", 7.8, navy, True)
+        d.box(x(a) + 0.55, 47, x(b) - x(a) - 1.1, 21, fill, r=1)
+        mid((x(a) + x(b)) / 2, 57.5, title, 7.65, c, True)
+    for t in [190, 210, 250, 270, 290]:
+        d.line(x(t), 68, x(t), 71, gray, 0.7)
+        mid(x(t), 77, str(t), 7.3, gray)
+    d.line(1, 87, 485, 87, grid, 0.8)
+    d.txt(1, 97, "B   Recorded order", 8.5, navy, True)
+    d.txt(
+        485,
+        97,
+        "Only sampled targets contribute to the policy loss",
+        7.35,
+        gray,
+        False,
+        "right",
+    )
+    d.txt(1, 118, "Prefix", 7.8, navy, True)
+    d.txt(1, 142, "Loss mask", 7.8, navy, True)
     for a, b, title, mask, fill, c in [
-        (101, 209, "Through token 80", "1 at token 80", "#D7E6F9", blue),
-        (213, 328, "Frame + source text", "0 throughout", aqua, teal),
-        (332, 386, "Token 81", "1", blue, white),
-        (390, 461, "82–88", "1 each", "#D7E6F9", blue),
+        (96, 150, "Token 80", "1", ice, blue),
+        (153, 239, "Frame + label", "0", aqua, teal),
+        (242, 294, "Token 81", "1", blue, white),
+        (297, 360, "User text", "0", "#FFF1D7", amber),
+        (363, 416, "Token 82", "1", blue, white),
+        (419, 472, "Token 83", "1", ice, blue),
     ]:
-        d.box(a, 100, b - a, 20, fill, r=2)
-        mid((a + b) / 2, 110, title, 7.45, c, True)
-        mid((a + b) / 2, 132, mask, 7.4, blue if c == white else c, True)
+        d.box(a, 108, b - a, 20, fill, r=2)
+        mid((a + b) / 2, 118, title, 7.45, c, True)
+        mid((a + b) / 2, 142, mask, 8, blue if c == white else c, True)
     d.save("boundary")
 
 

@@ -55,7 +55,7 @@ Component & Design choice & Required record or check\\
 \midrule
 Model graph & Retain the visual stack, decoder, position scheme, and output head. & Match the release configuration, tensor names, shapes, and vocabulary size.\\
 Parameters & Update existing decoder weights by SFT and online RL. Keep the visual stack and embeddings fixed in the initial plan. & Record the trainable parameter set, including any tying between input and output weights.\\
-Observation service & Timestamp media, user messages, and process output. Admit bounded batches at token boundaries. & Record capture, readiness, prefill completion, source order, drops, and visual grids.\\
+Observation service & Timestamp media, user messages, and process output. Admit ready events at safe boundaries. & Record capture, readiness, admission, first use, source order, drops, and visual grids.\\
 Action service & Retain a streaming parser and revisioned private buffers. Dispatch valid complete commands. & Record sampled bytes, action IDs, input revisions, receipts, and observed effects.\\
 Training & Replay the causal sequence and apply loss only at policy targets. & Record exact token IDs, origin masks, policy versions, log probabilities, and sampling constraints.\\
 \bottomrule
@@ -63,9 +63,9 @@ Training & Replay the causal sequence and apply loss only at policy targets. & R
 \end{table}
 
 \subsection{Packet admission}
-Screen capture continues independently of the output stream. The starter schedule gives the decoder a bounded observation batch followed by an opportunity to generate before another routine batch. It preserves user messages and tool receipts in source order, and coalesces screen frames when necessary. For lossless long logs, store the bytes in the sandbox and expose an offset plus a bounded excerpt. The policy can request additional ranges. A request for a high-resolution crop must identify its source frame. If the original has expired, the runtime reports the miss.
+Run acquisition and jobs independently of policy generation. Timestamp capture, media preparation, delivery to the scheduler, admission, and sampling on one monotonic time base. Sample one current frame per due tick and record missed ticks. A missed tick cannot be filled with a later screenshot labeled as an earlier one. Merge only unadmitted frames. Preserve text and receipts in source order. Keep long logs in the sandbox and expose bounded excerpts with offsets. A crop request identifies a specific retained frame. An expired frame produces a miss.
 
-At an admission boundary, finish the already sampled prefix, serialize the new evidence as an externally supplied span, prefill its token and media positions, and resume from the resulting logits. A packet arriving during prefill goes to the next eligible batch. No previously sampled token is overwritten, and no application receives protocol descriptions. Report the actual packet age at first use. The configured capture interval cannot substitute for this measurement.
+A ready event prevents further ordinary launches for its sequence at the next scheduler check. A safe boundary requires accepted results to be recorded and no outstanding writer to the reused state. For a waiting agent, any eligible event or timer can wake the scheduler. Freeze a batch once and process it through its first sampled decision. A new packet cannot change that batch. An empty queue allows decoding to continue without a filler token. Capacity failures, dropped frames, and deadlines are logged separately. A genuine user stop bypasses normal scheduling.
 
 \subsection{Parser lifetime and bounded context}
 A partial operation retains tokenizer byte state and grammar state across observations. Limit each operation's size and reserve space for a closing delimiter and a bounded incoming batch. If a request exceeds the declared format limit, reject it with a receipt, preserve previously accepted draft edits, and keep its sampled tokens in the training log. A new frame alone never causes rejection. A completed request can enqueue a job whose receipts must be matched to its original revision even if the visible file later changes.
