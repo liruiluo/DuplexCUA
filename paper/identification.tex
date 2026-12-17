@@ -1,42 +1,63 @@
-\section{When Does Earlier Access Matter?}
+\section{When Is a Fresh Observation Worth Its Cost?}
 \label{sec:ident}
 \begin{figure*}[t]
 \centering\includegraphics[width=\linewidth]{figures/timing.pdf}
-\caption{\textbf{One update can require different operations.} Dots indicate when the policy can first read the same message in three hypothetical schedules. Blue denotes drafting and gold denotes a submitted operation awaiting its effect. After submission, an edit to the old draft cannot change the pending request. The agent may need a separate corrective action. The last row is an infeasible timing control.}
+\caption{\textbf{Where the time goes.} In this schematic comparison the same evidence becomes available to the runtime at the same time. A short incremental prefill leaves time for a correct effect. A large batch delays generation even though it starts processing immediately. Holding evidence until the next action boundary can miss the same deadline for a different reason.}
 \label{fig:timing}
 \end{figure*}
 
-\subsection{A necessary decision}
-A late message can change what the user wants, while earlier delivery of that same message changes what is possible. We separate these effects. Let $z$ denote the content of an update and let $d$ be its delivery schedule. A content comparison changes $z$ at fixed $d$. A timing comparison changes $d$ at fixed $z$. Confounding them would make an easier instruction look like a faster policy.
+\subsection{A budget shared with generation}
+A paused decoder spends service time on each observation. Consider a single serial decoder with a fixed rollout horizon $T$. For prefill batches $b$ with service time $p_b$, sampled tokens $k$ with service time $d_k$, and other disjoint stalls $w$, feasibility requires
+\begin{equation}
+ \sum_b p_b + \sum_k d_k + w \leq T.
+ \label{eq:budget}
+\end{equation}
+Count only time on the critical path of this decoder. A vision worker or process running concurrently contributes through blocking or contention. If the first sum consumes most of the horizon, the agent can observe every change and still fail to deliver. Frame rate alone cannot characterize a useful stream.
 
-Consider a reproducible history $H$ before the update. Suppose two equiprobable continuations $z=0,1$ require incompatible effects by time $t^\star$. More precisely, let $U$ be the sequence of effects up to $t^\star$, and let $F_z$ be a set of such sequences necessary for success under $z$. Assume $F_0\cap F_1=\varnothing$. An example is a single export slot reserved for one of two different files before a queue closes. The condition fails when a shared action such as a reversible reservation can keep both options open.
+\subsection{The cost of losing partial work}
+How much decoding can be lost even when every update is irrelevant? Consider a correct request of $n$ tokens, including its closing delimiter. After each nonfinal token, a packet is admitted independently with probability $q\in(0,1)$. The packet never changes the required bytes. Assume that a policy reproduces those bytes perfectly whenever it retries. We count sampled tokens and account for prefill separately.
+
+A parser that preserves the unfinished request requires exactly $n$ samples. Under a rule that discards the request at each insertion, let $N$ be the total samples until completion. With $p=1-q$,
+\begin{equation}
+ \E[N]=\frac{1-p^n}{(1-p)p^{n-1}}
+       =\sum_{j=0}^{n-1}p^{-j}.
+ \label{eq:restart}
+\end{equation}
+To see this, an attempt reaches token $j$ with probability $p^{j-1}$ and succeeds with probability $p^{n-1}$. Its expected length is $\sum_{j=1}^n p^{j-1}$. A failed attempt starts the same problem again. Dividing the expected length by the success probability gives Eq.~\eqref{eq:restart}.
+
+The penalty grows rapidly with request length. Breaking a long edit into small complete operations reduces that penalty but adds framing and receipt overhead. This makes short complete operations an important control for our parser. The calculation applies to irrelevant inputs and independent admission. A correction that invalidates the draft can make a restart useful.
+
+
+\subsection{A necessary early decision}
+Let $H$ be a common history before an update. Two equally likely continuations $z=0,1$ require incompatible external effects by time $t^\star$. Let $U$ be the sequence of effects up to that time and $F_z$ a set of such sequences necessary for success in continuation $z$. Suppose $F_0\cap F_1=\varnothing$. A single export slot for one of two files can have this property. A reversible reservation that keeps both options open would violate it.
 
 \paragraph{Proposition 1.}
-Let $P_0,P_1$ be the conditional laws of $U$ given $H$ in the two continuations. Any policy's balanced success probability $S$ is bounded by
+Let $P_z$ be the conditional law of $U$ given $H$ and $z$. The balanced success probability $S$ satisfies
 \begin{equation}
- S\leq \frac{1+\operatorname{TV}(P_0,P_1)}{2}.
+ S\leq\frac{1+\operatorname{TV}(P_0,P_1)}{2}.
  \label{eq:bound}
 \end{equation}
-In particular, if all observations, clocks, and pre-deadline execution dynamics are indistinguishable under the two alternatives, $S\leq 1/2$.
+If all usable evidence, clocks, and execution dynamics are indistinguishable through the necessary decision, $S\leq 1/2$.
 
 \paragraph{Proof.}
-Success implies $U\in F_z$. Disjointness gives $P_1(F_1)\leq 1-P_1(F_0)$. Hence $2S\leq 1+P_0(F_0)-P_1(F_0)$, which is at most one plus the total variation distance. Under indistinguishability, couple the policy randomness and the execution noise. The same action and effect history results through $t^\star$, so the two laws coincide. \hfill$\square$
+Success implies $U\in F_z$. Since the two sets are disjoint, $P_1(F_1)\leq 1-P_1(F_0)$. Thus $2S\leq 1+P_0(F_0)-P_1(F_0)$, bounded by one plus the total variation distance. Under indistinguishability, couple the two policy draws and execution noise. They give identical effect histories through the cutoff. \hfill$\square$
 
-The bound is elementary. Its utility is in rejecting a poorly constructed test. If a GUI notification is delayed but the answer is already available in a log, the indistinguishability premise fails. If either outcome can still be achieved after waiting, there is no incompatible decision at the proposed cutoff. We require explicit witnesses for both conditions before interpreting a delayed-input ceiling.
+A delayed screenshot alone cannot establish this premise. The answer might be available in a log, another window, or a timing cue. We require explicit checks of all such paths before interpreting a delayed-input ceiling.
 
-\subsection{A positive case without cancellation}
-An export runs until time $T$. Its package must also include a two-field manifest. A screen swatch specifies the first field and a user token the second, with two equally likely choices each. A writer must append fields in order with one append per unit of time. There is one append opportunity at $T$ and none later. The screen swatch and user token both arrive by $T-1$, in either order.
+\subsection{A constructive case}
+A background export finishes at $T$. A package also needs a manifest with two fields appended in order, one field per tick. A transient swatch sets the first field and an independent text token sets the second. Each is a fair binary choice. Both are readable by $T-1$, in either order. There is one final append opportunity at $T$.
 
-A streaming policy can store both values, append the first at $T-1$, and append the second at $T$. If both values are buffered until $T$, the first field must already have been guessed. For a fixed second field and no alternative channel, Eq.~\eqref{eq:bound} limits expected success to one half. This is tight because guessing the first field and observing the second suffices half the time. No running job can be cancelled. The example establishes a possible value for concurrent observation and work without assuming a learned model achieves it.
+An oracle can remember both inputs, append the first field at $T-1$, and append the second at $T$. If both inputs are held until $T$, it must guess the first field. For a fixed second field, Eq.~\eqref{eq:bound} limits success to one half. Guessing the first and then using the text attains this bound. The example requires useful work while the export runs and offers no cancellation operation.
 
 \input{slack}
-\subsection{An intervention on the input path}
-For policy $\pi$, let $Y^\pi(x,z,d)$ be terminal success for a task instance, event, and schedule. Compare immediate publication to a version in which the update is held until a specified boundary. Keep the original capture time, run the encoder in both conditions, and vary only when the relevant information can be read. We estimate
+
+\subsection{A comparison at fixed weights}
+Hold the checkpoint, initial state, event content, and capture schedule fixed. Compare admission during a draft to holding the same information until a declared boundary. For success $Y^\pi$ under timing rule $d$, estimate
 \begin{equation}
- \Delta_{\rm read}^\pi=\E[Y^\pi(x,z,d_{\rm live})
-                 -Y^\pi(x,z,d_{\rm held})].
+ \Delta_{\rm live}^\pi=
+ \E[Y^\pi(d_{\rm live})-Y^\pi(d_{\rm held})].
  \label{eq:effect}
 \end{equation}
-This contrast estimates the value of earlier access for a fixed policy under the specified environment. It does not estimate the effect of training a different architecture. That requires retraining the alternatives. In the systems comparison, queues and contention are allowed to differ.
+In a diagnostic control, prefill a matched neutral packet on the withheld path and release the fact later while matching the other path's service budget. A neutral packet can itself alter the policy, so we include an unpadded comparison. The latter measures the practical effect of the whole admission rule, including prefill cost.
 
-Matched runs share an initial state and exogenous noise where possible. After different actions take effect, the desktop must evolve independently in each run. Replaying the original video over a modified desktop breaks the feedback loop. When the intervention concerns one fact, all subsequent copies of it must be accounted for. We report alternative information paths explicitly.
+Keep exogenous events matched where possible. After actions diverge, each desktop must evolve independently. Replaying video recorded under a different action history would break the feedback loop. Training effects require a further comparison across checkpoints with the runtime fixed.

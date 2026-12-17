@@ -198,93 +198,83 @@ def example():
 
 
 def architecture():
-    d = Art(152)
-    d.txt(1, 8, "A   One policy with two contexts", 9, navy, True)
-    d.txt(258, 8, "B   What a token can read", 9, navy, True)
-    d.line(248, 1, 248, 150, grid)
-    for x, w, n in [(1, 58, "Screen"), (65, 68, "User text"), (139, 98, "Job receipts")]:
-        d.box(x, 21, w, 16, pale, grid, r=3)
-        d.txt(x + w / 2, 29, n, 7.65, navy, True, "center")
-        d.arrow(x + w / 2, 38, x + w / 2, 47)
-    d.box(1, 48, 236, 24, aqua, r=4)
-    d.txt(119, 56, "Input context", 8.4, teal, True, "center")
-    d.txt(119, 66, "Encode packets and publish a bounded view", 7.45, teal, False, "center")
-    d.arrow(172, 73, 172, 94, teal, 1.3)
-    d.txt(178, 84, "Read once", 7.25, teal, True)
-    d.box(1, 95, 236, 26, ice, r=4)
-    d.txt(119, 103, "Autoregressive decoder", 8.2, blue, True, "center")
+    d = Art(146)
+    d.txt(1, 8, "One causal sequence", 9, navy, True)
+    d.txt(484, 8, "A frame is ready before the tool request closes", 7.7, gray, False, "right")
+    cells = [
+        (1, 86, "Prefix", "Task + screen", pale, navy),
+        (99, 110, "Decode", 'insert("', ice, blue),
+        (221, 132, "Incremental prefill", "Frame + user text", aqua, teal),
+        (365, 120, "Resume decode", 'top")', ice, blue),
+    ]
+    for i, (x, w, l, v, c, t) in enumerate(cells):
+        d.box(x, 21, w, 36, c, grid, 3)
+        d.txt(x + w / 2, 31, l, 7.5, t, True, "center")
+        d.txt(x + w / 2, 46, v, 8.15, navy, i in [1, 3], "center", i in [1, 3])
+        if i < 3:
+            d.arrow(x + w + 2, 39, x + w + 10, 39)
+    d.txt(1, 70, "RL targets", 7.8, gray, True)
+    for x, label, c in [
+        (154, "Score sampled tokens", blue),
+        (287, "Condition only", teal),
+        (425, "Score sampled tokens", blue),
+    ]:
+        d.txt(x, 70, label, 7.15, c, False, "center")
+    d.line(1, 82, 485, 82, grid, 0.75)
+    d.txt(1, 97, "Action parser", 8, navy, True)
+    d.txt(1, 112, "Policy bytes", 7.5, gray)
+    d.txt(1, 123, "only", 7.5, gray)
+    for x, w, l, v, c in [
+        (99, 110, "Keep partial bytes", 'insert("', blue),
+        (221, 132, "Skip observation bytes", "Request stays open", teal),
+        (365, 120, "Complete draft edit", 'insert("top")', blue),
+    ]:
+        d.box(x, 92, w, 37, white, grid, 3)
+        d.txt(x + w / 2, 102, l, 7.4, c, True, "center")
+        d.txt(x + w / 2, 117, v, 7.9, navy, c == blue, "center", c == blue)
+    d.arrow(211, 111, 219, 111, blue)
+    d.arrow(355, 111, 363, 111, blue)
     d.txt(
-        119,
-        114,
-        "Self-attention over output, cross-attention to input",
-        7.28,
-        blue,
-        False,
-        "center",
-    )
-    d.arrow(63, 94, 63, 74, blue, 1.0)
-    d.txt(57, 84, "Requests", 7.25, blue, True, "right")
-    d.arrow(119, 122, 119, 130)
-    d.box(1, 131, 236, 20, navy, r=3)
-    d.txt(
-        119,
+        485,
         141,
-        "Edit draft     ·     Dispatch action     ·     Wait",
-        7.9,
-        white,
-        True,
-        "center",
+        "The open file is unchanged until the policy submits the draft.",
+        7.4,
+        gray,
+        False,
+        "right",
     )
-    d.txt(259, 29, "Ready", 7.4, gray, True)
-    d.arrow(296, 29, 484, 29, gray, 0.8)
-    d.a.patches[-1].set_zorder(0.35)
-    for x, t in [(298, "v4"), (377, "v5"), (442, "v6")]:
-        d.box(x - 10, 21, 20, 16, aqua, r=3)
-        d.txt(x, 29, t, 7.6, teal, True, "center", True)
-    d.txt(259, 63, "Decode", 7.4, gray, True)
-    for j, (x, v) in enumerate([(302, 4), (351, 4), (400, 5), (449, 6)]):
-        d.box(x, 52, 35, 23, ice, r=2)
-        d.txt(x + 17.5, 63, "y" + str(j + 1), 8.4, blue, True, "center", True)
-        d.txt(x + 17.5, 85, "v" + str(v), 7.8, teal, True, "center", True)
-        d.line(x, 42, x, 51, gray, 0.6)
-    d.txt(259, 85, "Reads", 7.4, gray, True)
-    d.arrow(376, 38, 399, 51, teal, 1.1)
-    d.arrow(442, 38, 449, 51, teal, 1.1)
-    d.box(257, 100, 228, 51, pale, grid, 4)
-    d.txt(265, 111, "v5 arrives during the second token.", 8, navy, True)
-    d.txt(265, 125, "The third token can use it. During replay,", 7.9, gray)
-    d.txt(265, 138, "the second token still sees v4.", 7.9, gray)
     d.save("architecture")
 
 
 def timing():
-    d = Art(110)
-    d.txt(0, 7, "Same patch, different delivery times", 8.9, navy, True)
-    for x, s in [
-        (123, "Start draft"),
-        (285, "Submit patch"),
-        (388, "File changes"),
-        (467, "Deadline"),
+    d = Art(111)
+    d.txt(1, 7, "Where decoder time goes", 8.8, navy, True)
+    for x, c, title in [
+        (171, "#CDDDF4", "Decode"),
+        (246, "#B1E7DA", "Prefill"),
+        (306, "#F8DDA6", "Dispatch to effect"),
     ]:
-        d.txt(x, 25, s, 7.35, gray, True, "center")
-        d.line(x, 33, x, 108, grid, 0.8, "--")
-    for i, (title, x, t, c, col) in enumerate(
+        d.box(x, 3, 10, 8, c, r=1)
+        d.txt(x + 14, 7, title, 7.4, navy)
+    d.txt(163, 25, "Packet ready", 7.3, teal, True, "center")
+    d.txt(375, 25, "Deadline", 7.3, red, True, "center")
+    for j, (label, x, z, end) in enumerate(
         [
-            ("Early evidence", 159, "Revise draft in place", teal, aqua),
-            ("Later evidence", 317, "Queue a correction", blue, ice),
-            ("After the deadline", 475, "No timely effect", red, "#FCECE4"),
+            ("Short prefill", 178, 214, 325),
+            ("Large batch", 178, 316, 427),
+            ("Hold until boundary", 296, 332, 443),
         ]
     ):
-        y = 45 + i * 25
-        d.txt(0, y, title, 7.8, navy, True)
-        d.line(102, y, 484, y, grid, 1)
-        d.a.lines[-1].set_zorder(0.45)
-        d.box(123, y - 5, 162, 10, "#DAE5F7", r=2)
-        d.box(285, y - 5, 103, 10, "#F9E6BE", r=2)
-        d.dot(x, y, 4.1, c)
-        tx = [176, 330, 326][i]
-        d.box(tx - 4, y - 8, 107, 16, col, r=3)
-        d.txt(tx, y, t, 7.4, c, True)
+        y = 44 + 25 * j
+        d.txt(1, y, label, 7.8, navy, True)
+        d.box(100, y - 6, x - 100, 12, "#CDDDF4", r=1)
+        d.box(x, y - 6, z - x, 12, "#B1E7DA", r=1)
+        d.box(z, y - 6, 67, 12, "#CDDDF4", r=1)
+        d.box(z + 67, y - 6, end - z - 67, 12, "#F8DDA6", r=1)
+        d.dot(end, y, 3.1, red if j else teal)
+        d.txt(end + 6, y, "Late" if j else "On time", 7.2, red if j else teal, True)
+    for x, c in [(163, teal), (375, red)]:
+        d.line(x, 31, x, 106, c, 0.85, "--")
     d.save("timing")
 
 

@@ -1,68 +1,74 @@
-\section{Post-Training from Task Outcomes}
+\section{Post-Training the Released Policy}
 \label{sec:training}
-\subsection{Retaining the starting policy}
-We propose three stages. First, initialize the adapters near the identity and train the new input path on ordinary desktop trajectories. Present the same observations to a frozen checkpoint through its native interface and to the student through the external memory. Distill next-action distributions at aligned boundaries where both models have the same information. A frozen teacher is used only for offline initialization. It never directs the online policy.
+\subsection{Streaming supervised fine-tuning}
+We propose a curriculum built from executable desktop sessions. Start with familiar image, instruction, and tool trajectories. Split long edits into private buffer operations and make job receipts explicit. Retain ordinary turn-based examples in the same training mix. This stage tests whether the existing decoder can use the new protocol without losing small-text recognition, coordinate accuracy, or code syntax.
 
-Second, expose the student to streamed demonstrations. Include examples with an open code draft, overlapping shell jobs, delayed receipts, and notifications unrelated to the task. Supervise valid action packets and buffer edits. Keep examples where the agent continues a useful job after an update. Demonstrations must respect the information available at each step. One cannot turn a static solution into a causal example simply by moving its supporting observation later.
+Next, collect demonstrations in which the computer continues to run. Vary whether new evidence arrives during deliberation, inside an edit, after submission, or while the agent waits. Demonstrations should include useful continuation, reordering independent work, and ignoring an unrelated status change. The environment provides no event-priority target. Actions still provide implicit supervision about response timing.
 
-Third, switch to online rollouts. Mix persistent, transient, and absent updates. Vary the time between an update and its next usable control, the order of independent messages, and the service time of tools. A timing shift that changes the task's correct resolution must also change the checker. Retain a separate set of ordinary coding and GUI tasks to detect loss of the original policy's capabilities.
+A static trace can be reused only where its target actions remain justified by the visible prefix. Moving a screenshot later while keeping an earlier click on a previously hidden target would teach the policy to guess. When an update changes the required outcome, the continuation must be regenerated or authored from the affected point. We also keep quiet runs where more observation processing would consume time without revealing new evidence.
 
-\subsection{An outcome objective}
-For task $x$ with deadline $T_x$, let $G_x$ be an executable verifier of the delivered artifacts, mandatory preserved state, and the recorded external effects that the user explicitly constrains. We begin with
+Write a serialized segment as $x_{1:n}$ with policy-origin indicator $m_j$. This index ranges over all sequence positions, including observations. The masked objective is
 \begin{equation}
- J(\theta)=\E_{x,\omega,\tau\sim\pi_\theta}
-       [R_x(\tau)],\;
- R_x(\tau)=\ind\{G_x(\tau_{\leq T_x})=1\}.
- \label{eq:reward}
+ \mathcal L_{\rm SFT} =
+ -\frac{\sum_j m_j\log \pi_\theta(x_j\mid x_{<j})}
+        {\sum_j m_j}.
+ \label{eq:sft}
 \end{equation}
-Here $\omega$ supplies exogenous events and service times. Later observations can still depend on the agent's actions. In Figure~\ref{fig:example}, a checker tests title visibility and the required wide export. It does not prescribe a file name for a patch, a particular click, or a response to the message.
+We mask prompts, visual placeholders, tool receipts, and any formatting forced by the runtime. When an observation ends at $j-1$ and $x_j$ is sampled, its predictor is the logit at $j-1$. Masking by the origin of the \emph{predictor} instead of the target would remove precisely this supervision.
 
-The deadline gives delay a consequence. The objective has no bonus for reacting quickly to a frame, acting frequently, or cancelling a job. A loose deadline can make an entirely serial solution optimal. We deliberately include both loose and tight deadlines and report how often overlap changes feasibility. We also audit repeated actions, unused computation, and invalid attempts separately. A cost term would express an additional preference and should be evaluated as its own condition.
+\subsection{Online learning under deadlines}
+For task $x$, let $T_x$ be a deadline and $G_x$ an executable check of the artifacts and required external effects at that time. We begin with
+\begin{equation}
+ R_x=\ind\{G_x(\tau_{\leq T_x})=1\},\qquad
+ J(\theta)=\E_{x,\omega,\tau}[R_x].
+ \label{eq:objective}
+\end{equation}
+The variable $\omega$ supplies exogenous updates and service delays. A policy's actions still determine which windows, files, and job outputs it will see. The checker for Figure~\ref{fig:example} inspects the portrait title and the required wide output. Preserving a particular process identity is scored only if the user required it.
 
-\subsection{Policy gradients on a recorded clock}
-For a fixed checkpoint, sample $K\geq 2$ independent trajectories for a task and an exogenous schedule. Each trajectory evolves in its own environment. Let $\mathcal A_i$ index policy samples, including emitted waits, edits, and draft tokens that later disappear. Use a leave-one-out baseline \citep{rloo} with $\bar R_{-i}=\sum_{j\ne i}R_j/(K-1)$. A reference estimator is
-\begin{align}
- \widehat g &= \frac1K\sum_i(R_i-\bar R_{-i})
-                \sum_{k\in\mathcal A_i}\nabla_\theta\log p_{ik}, \nonumber\\
- p_{ik}&=\pi_\theta(y_{ik}\mid D_{i,k-1},M_i^{(r_{ik})},b_{i,k-1}).
- \label{eq:grad}
-\end{align}
-Screen packets, tool output, timestamps, and syntax inserted deterministically by the runtime receive no policy score. Gradients can still flow through their learned representations. As in timed policy gradients \citep{ep}, deleting a discarded draft from the score would erase the decisions that led to it.
-
-For Eq.~\eqref{eq:grad} we assume transitions and timing have no direct parameter dependence conditional on the chosen actions. A training clock can sample service delays from a calibrated distribution conditional on packet size and queue state. The gradient then targets that clock. Hardware-dependent scheduling or a learned sampler can violate this assumption. A learned selection must either have its own policy score or be differentiated where appropriate. We evaluate real elapsed time separately. No equality between simulated and physical throughput is assumed.
-
-An entire code submission contains many more policy samples than a click. We retain the token score sum as the reference objective and compare step balancing or sequence-level updates separately \citep{helix,gspo}. Rescaling by action length changes the update. It should never be hidden inside a purportedly identical baseline.
+There is no bonus for interrupting a job, requesting a frame, or responding immediately. Those actions earn value through the eventual delivery. If all tasks have loose deadlines, a serial strategy may be optimal. We propose a mixture of deadlines and service times with independently checked feasible solutions. A separate audit tracks repeated commands, missing effects, and wasted work without silently changing the objective.
 
 \begin{algorithm}[t]
-\caption{On-policy update with recorded input views}
-\label{alg:rollout}
+\caption{One post-training update on a running desktop}
+\label{alg:training}
 \begin{algorithmic}[1]
-\REQUIRE Task $x$, schedule $\omega$, checkpoint $\theta_0$, $K\geq 2$
-\FOR{each independent rollout $i$}
-  \STATE Initialize the desktop, jobs, drafts, and input memory
-  \WHILE{the task is active and the deadline has not passed}
-    \STATE Pin the latest available view $r_k$ for one step
-    \STATE Sample $y_k$ and record its log probability
-    \STATE Log $r_k$, buffer version, masks, and clock
-    \STATE Apply the edit or dispatch a complete operation
-    \STATE Advance to the next decision while jobs run
+\REQUIRE Initial task $x$, schedule $\omega$, policy $\theta_0$, $K\geq 2$
+\FOR{each of $K$ independently reset rollouts}
+  \STATE Initialize one prefix, a parser, drafts, and job handles
+  \WHILE{the task is live and time remains}
+    \STATE Select a bounded batch of ready observations
+    \STATE Append its native representations and prefill
+    \STATE Charge elapsed time and recheck the deadline
+    \IF{a policy decision is still possible}
+      \STATE Sample a token and record its ID and log probability
+      \STATE Feed only its bytes to the policy output parser
+      \STATE Apply complete edits or dispatch complete actions
+    \ENDIF
+    \STATE Record clocks, receipts, and any segment rebuild
   \ENDWHILE
-  \STATE Evaluate $G_x$ on the state at the deadline
+  \STATE Evaluate the delivered state at $T_x$
 \ENDFOR
-\STATE Rebuild the recorded views from their source packets
-\STATE Verify behavior probabilities under $\theta_0$
-\STATE Estimate Eq.~\eqref{eq:grad} and update the policy
+\STATE Reconstruct the logged prefixes under $\theta_0$
+\STATE Check likelihood agreement, then use Eq.~\eqref{eq:grad}
 \end{algorithmic}
 \end{algorithm}
 
-\subsection{Why a final transcript is insufficient}
-Suppose a frame completes encoding during token 2, as in Figure~\ref{fig:architecture}. Replaying the final memory for all tokens would let token 2 read the future. A simple time cutoff is also insufficient. A crop visible to token 2 may have been evicted by token 4. Reconstructing earlier states therefore requires retaining packet identities and the history of admissions and evictions.
-
-For each decoding position $k$ and packet $i$, define a mask
+\subsection{A reference policy gradient}
+For a fixed task and exogenous schedule, draw $K$ independent on-policy rollouts. Define $A_i=R_i-\sum_{j\ne i}R_j/(K-1)$. With $\mathcal P_i$ the set of sampled positions, the leave-one-out estimator \citep{rloo} is
 \begin{equation}
- C_{ki}=\ind\{i\in M^{(r_k)}\}\ind\{v_i\le s_k\}.
- \label{eq:mask}
+ \widehat g = \frac1K\sum_i A_i
+   \sum_{k\in\mathcal P_i}\nabla_\theta
+     \log \pi_\theta(y_{ik}\mid H_{ik}).
+ \label{eq:grad}
 \end{equation}
-Online decoding pins a version. Batched training can instead assemble the union of the recorded packets and use this mask at the cross-attention layers. The encoder must reconstruct the same causal packet features. The policy's own past tokens retain the views under which their hidden states were computed. Appendix~\ref{app:replay} states precise conditions for equivalence.
+Use the actual sampling law, including any action grammar and temperature. A sampled wait, a discarded draft, and the unfinished prefix of a command at timeout are policy choices. Their scores remain in the trajectory \citep{ep}. Only complete effects that occur before the deadline can satisfy a time-sensitive checker.
 
-We start with on-policy updates and require a teacher-forced replay check before optimization. A mismatch at the original checkpoint is already a problem even when no importance sampling is used. Report absolute log-probability differences by token type and event boundary. Reconstructing the correct observations takes precedence over tuning a clipping threshold.
+The reference uses the token sum. Long programs can contribute many more score terms than a click. Action normalization or sequence-level updates \citep{helix,gspo} deserve a separate comparison because they change this estimator. For sparse tasks we first vary the task horizon and initialization quality.
+
+Under a calibrated training clock, assume that service times and environment transitions have no direct parameter dependence after conditioning on the sampled actions and runtime state. Then the likelihood-ratio argument applies. A learned request for a crop or a different observation cadence must itself be a scored policy choice. Actual kernel latency can vary with routing, batching, and contention. An update derived for the calibrated clock need not optimize that physical clock exactly.
+
+Conditional on the task and schedule, the other rollouts are independent of the current policy draw. Their mean return therefore multiplies a score of conditional expectation zero. Each rollout needs its own mutable desktop. Sharing a live process between samples would invalidate this argument, particularly if one policy could cancel another's job.
+
+\subsection{Replaying what the model actually read}
+A final chat transcript loses both token provenance and the position of prefill boundaries. The Qwen tokenizer documentation also warns that re-encoding rendered text can change token IDs \citep{qtoken}. We store the exact generated IDs and processor outputs or their reproducible inputs, including media order, grid metadata, positions, and the segment resets.
+
+For each rollout, reconstruct the behavior policy's chosen-token probabilities before updating its weights. Compare positions immediately after an insertion with the interior of an uninterrupted generation. A discrepancy localized to the first resumed token can indicate that sampling used stale logits. A discrepancy after a rebuild can indicate that the replay kept state that the live policy had lost. Appendix~\ref{app:replay} derives the equivalence condition and gives a concrete trace.

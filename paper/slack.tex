@@ -1,11 +1,11 @@
-\subsection{Where should a gain appear?}
-Consider a restricted family in which the agent can prepare all common work in advance. After seeing a balanced binary update, it needs a fixed duration $L$ to realize the appropriate effect. If too little time remains, it can still guess in advance. There are no alternative clues or other errors. Let $A$ and $B$ be the first usable read times under two schedules with $A\leq B$. Assume the schedules are exogenous, independent of the hidden bit, and known to the oracle. For read time $a$ the optimal conditional success is
-\begin{equation}
- V(a)=\tfrac12+\tfrac12\ind\{a+L\leq t^\star\}.
-\end{equation}
-The second term is attainable by acting after the read. When the inequality fails, the bound in Eq.~\eqref{eq:bound} applies to the earlier choice. Subtraction gives
-\begin{equation}
- \E[V(A)-V(B)]=\tfrac12\Prob(A+L\leq t^\star<B+L).
+\subsection{The cost of admitting too much}
+Consider an idealized binary task where the common work can be prepared in advance. Under admission rule $a$, the decisive packet is usable at time $V_a$. The shortest remaining time to realize the correct effect is $L_a$, including any mandatory prefill and dispatch. Let $C_a=V_a+L_a$. Assume that the schedules are known to the oracle, independent of the hidden bit, and leave enough time for a blind guess. If $C_a>t^\star$, every successful strategy must choose before the bit can inform that choice. If $C_a\leq t^\star$, a correct response is feasible. Assume no other errors.
+
+The optimal success conditional on the schedule is then $1/2+\ind\{C_a\leq t^\star\}/2$. Subtracting this quantity for two rules gives
+\begin{align}
+ S_a^\star-S_b^\star
+ &=\tfrac12\Prob(C_a\leq t^\star<C_b)\nonumber\\
+ &\quad-\tfrac12\Prob(C_b\leq t^\star<C_a).
  \label{eq:window}
-\end{equation}
-An earlier read helps precisely on schedules where it changes what can be done in time. If both paths are fast enough, even a large latency difference can yield the same success. If both are too late, faster perception alone is insufficient. We use this idealized case to choose diagnostic timings. The equality would generally fail with an unknown schedule, multiple valid actions, or an option to repair the effect later.
+\end{align}
+The first term counts opportunities gained. The second counts opportunities lost. A more frequent input schedule can lose if a burst of frames consumes the time needed to finish a patch (Figure~\ref{fig:timing}). This identity guides task construction under the stated assumptions. With multiple repair options or unknown schedules it need not hold.

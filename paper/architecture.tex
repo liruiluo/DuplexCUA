@@ -1,49 +1,45 @@
-\section{A Single Policy with Two Contexts}
+\section{One Qwen Sequence in a Live Desktop}
 \label{sec:architecture}
 \begin{figure*}[t]
 \centering\includegraphics[width=\textwidth]{figures/architecture.pdf}
-\caption{\textbf{Independent updates, one action policy.} Left, the perception path publishes a read-only view of the available inputs. Only the decoder emits actions. A request can ask for a crop or a job status. Right, the decoder pins a version at the start of each token. Version 5 arrives while token 2 is being computed, so its first possible influence is on token 3. Training must reproduce these assignments.}
+\caption{\textbf{A screen update inside an unfinished request.} The decoder and the observation prefill share one ordered sequence. A new frame can change the next generated argument. Only bytes from the policy enter the pending request. Completing an edit changes the private draft. Applying that draft to a file requires a separate submission. Names and code fragments are illustrative.}
 \label{fig:architecture}
 \end{figure*}
 
-\subsection{What counts as concurrent use?}
-A desktop, an input encoder, and an autoregressive decoder operate on a common monotonic clock. Let $e_i$ denote a packet with a source, payload, sequence number, and the time $u_i$ of the underlying observation. The packet is published to the policy at time $v_i\geq u_i$, after transport and encoding. A captured frame waiting on a GPU queue is still unavailable.
+\subsection{The checkpoint is the constraint}
+We select the released \mbox{Qwen4-35B-A3B} checkpoint as the reference design. It is a post-trained causal model with a vision encoder and a hybrid stack of Gated DeltaNet and Qwen Sparse Attention blocks \citep{qcard,qconfig}. We keep its visual encoder, multimodal projection, decoder blocks, routing, positional scheme, vocabulary, and output head. We introduce no new trainable modules, special token IDs, or pretraining phase. SFT and RL update existing decoder parameters. We initially hold the visual stack and token embeddings fixed.
 
-Let $s_k$ be the start of the forward pass predicting output token $y_k$. Bind the latest published memory version at this boundary, with a deterministic order for ties. Denote this version by $r_k$. Let $M^{(r_k)}$ contain exactly the retained entries of that version. Its membership can shrink as well as grow. Let $D_{k-1}$ be the decoder state through the previous step. The next-token law is
-\begin{equation}
- y_k \sim \pi_\theta\!\left(\cdot\mid D_{k-1},M^{(r_k)},b_{k-1}\right),
- \label{eq:policy}
-\end{equation}
-where $b_{k-1}$ describes the active output buffer and its edit cursor. Job status reaches the policy through explicit observations. The actor has no access to unreported process state.
+The runtime must support pausing a generation, processing a multimodal suffix, and resuming sampling. We propose a custom rollout loop over the checkpoint's forward interface. A streaming chat endpoint that merely returns output incrementally is insufficient. In particular, the release documentation does not establish that arbitrary mid-response observations are valid chat turns. The new sequence pattern is part of what we propose to teach.
 
-Two tests distinguish the desired behavior. First, an event published after the start of a long draft must be able to affect its unfinished portion. Second, dispatching a slow job must leave the policy free to act on another part of the task. A nonblocking tool interface alone satisfies only the second test. A decoder that inserts observations during generation but waits synchronously for every tool can satisfy only the first.
+\subsection{Admitting an observation}
+The computer emits packets with a source, sequence number, capture time, and payload. Each user message, video segment, and process receipt can become ready independently. A video segment ends at its last included frame. A segment that uses a future frame is unavailable until that frame arrives. We distinguish capture $u_i$, readiness $r_i$, and completion of observation prefill $v_i$. Only the last event puts the packet into the usable model prefix.
 
-\subsection{Input memory}
-The proposed starting point is a pretrained vision-language model with a usable code and GUI policy. We reuse its image encoder and token embeddings. A small projection maps visual patches, user text, and tool output into a common memory width. Source, job identity, spatial coordinates, and timestamps distinguish packets. Each read supplies the current clock so the actor can distinguish a recent preview from one captured before an edit. Text remains addressable at token resolution so that two visually similar paths or revision IDs need not collapse into a single summary.
+The decoder commits sampled tokens in order. At an eligible boundary it may pause, append a batch of ready packets, and prefill that suffix. It then samples from the resulting logits. A packet becoming ready mid-step cannot change a token already sampled. Environment time advances throughout prefill. Capture and background work can overlap with decoding, although the decoder processes the resulting sequence in order.
 
-Screen capture runs independently of decoding. A causal encoder converts each admitted frame or short group of frames into a bounded set of visual features. A group becomes available only after its last contributing frame is available. We retain a recent visual window, a reserved text and receipt budget, and a small set of requested high-resolution crops. Each crop refers to a specific source frame. When it has expired, the runtime reports that failure. These are storage rules. They assign no urgency to individual changes.
-
-For admission rate $f$, $m$ visual slots per admitted frame, and a window of $W$ seconds, the recent stream requires approximately $fmW$ slots. For example, $f=4$, $m=64$, and $W=8$ use 2,048 slots before text and crops. This is an illustrative budget. A setting that preserves motion may still erase a one-character compiler error. We therefore vary spatial detail separately from admission rate and record each dropped frame.
-
-\subsection{Reading new evidence inside a draft}
-The output path keeps causal self-attention over a fixed task prefix and previously generated tokens. At selected blocks, we add a gated cross-attention adapter. For a hidden state $h_{\ell k}$ following self-attention at layer $\ell$, write
+Let $P$ be the initial prompt, $y_k$ a policy token, and $O_k$ the batch of observations and protocol text prefixed immediately before sampling $y_k$. The batch may be empty. Within a context segment, the policy reads
 \begin{align}
- q_{\ell k}&=W^Q_\ell h_{\ell k},\qquad
- (K,V)=P_\ell(M^{(r_k)}),\nonumber\\
- \widetilde h_{\ell k}
- &= h_{\ell k}+\tanh(g_\ell)W^O_\ell
-       \operatorname{Attn}(q_{\ell k},K,V).
- \label{eq:read}
+ H_1 &= P\oplus O_1, \nonumber\\
+ H_k &= H_{k-1}\oplus y_{k-1}\oplus O_k,\qquad k>1, \nonumber\\
+ y_k &\sim \pi_\theta(\cdot\mid H_k).
+ \label{eq:prefix}
 \end{align}
-The learned gate controls the residual contribution. A packet can influence a token through attention even if no explicit tool was requested. Projected keys and values for unchanged entries can be reused within the same policy version. Every layer handling token $k$ sees the same version. The encoder can prepare later versions concurrently.
+Here $\oplus$ appends native text tokens or processed visual spans with their associated metadata. The decoder has one causal history. The event queue is an ordinary runtime data structure. Its pending contents are invisible to the model.
 
-Frames stay outside the output history. Each adapter adds a read, and the encoder can compete with the decoder for device time. Cross-attention can also weaken the grounding that the pretrained model learned through native joint attention \citep{routing}. We test this against interleaving.
+\subsection{Keeping the action intact}
+Every span carries an origin in the runtime log. The policy sees explicit source descriptions encoded with the existing vocabulary. The parser consumes only the policy subsequence, using a streaming byte decoder for incomplete character boundaries. Let $E$ remove all externally supplied spans and concatenate the remaining policy bytes in order. For a partial request $a$, observation $o$, and policy continuation $b$, the parser satisfies
+\begin{equation}
+ E(a\oplus o\oplus b)=E(a)\,\Vert\,E(b),
+ \label{eq:projection}
+\end{equation}
+where $\Vert$ denotes byte concatenation. A screen packet can change which $b$ is sampled. It cannot directly contribute bytes to the submitted command.
 
-Old output states may carry the influence of earlier observations. We preserve those states. In particular, replacing a screen entry does not retroactively change the distribution that generated a previously sampled token. To repair an earlier line, the agent has to issue an edit. If an application enforces a decoder context limit, truncation and reconstruction of the output history are separate logged operations.
+Suppose the policy has started an edit request ending immediately before a title position. It can now supply the value suggested by the updated preview. If the old position is already in the draft, the policy can finish the current edit and replace that field. A malformed request has no external effect and produces an error receipt. The host does not decide whether to keep or rewrite the title.
 
-\subsection{From tokens to effects}
-One decoder emits a sequence of typed operations. A draft can be opened, extended, edited, discarded, or submitted. A completed GUI packet can move a pointer, press a key, or manipulate a control. A submitted program starts in an isolated process and returns a job handle. The actor can use that handle to inspect output or request cancellation. Receipts and logs arrive as new packets. Waiting advances time and has a finite duration chosen by the policy.
+We separate three states. An \emph{incomplete request} lives in the parser. A complete \emph{draft edit} changes a private, addressable buffer. A \emph{submission} can change a file, send a key, or start a job. We recommend small reversible edits for long code outputs so an update need not wait through a large indivisible submission. Receipt of an update neither closes a request nor cancels a running job. A late message inside the last few bytes of a direct click may still come too late to change it.
 
-Consider a new frame arriving halfway through a string literal. The next token can read it without inserting image symbols into the source file. The model may finish the literal, revise an earlier field, or suspend the draft to inspect the player. Only a complete submission invokes the tool. In contrast, typing into a live editor is already visible to the application. The same character sequence has different consequences depending on the output channel.
+\subsection{Bounding the stream}
+The initial schedule admits screen samples at a fixed cadence, with a fixed cap on the visual payload per service opportunity. User and process packets retain source order. Under overload, the reference queue coalesces pending screen frames and records drops. It never discards user instructions to admit another frame. These rules bound resource use without assigning semantic urgency. The actor may request a closer crop, wait for an event, or continue with the current evidence.
 
-We separate dispatch from effect. An accepted request can still be in a queue. A cancellation request can race with completion, and an acknowledgment need not mean that a file has been written. The policy sees the corresponding receipts. The runtime enforces syntax, permissions, and host stop controls. It does not infer whether a correction is important. One actor serializes decisions, while observation encoding, prior actions, and external processes can overlap.
+At $f$ admitted frames per second and $m$ visual positions per frame, $T$ seconds consume about $fmT$ positions before any text or action history. For example, two frames per second at 512 positions per frame use 614,400 positions in ten minutes. This is a budget calculation. Finite context and service capacity both matter.
+
+For long sessions, start a new segment at a complete request boundary. Rebuild its prefix from the active instructions, a deterministic selection of recent evidence and receipts, a bounded view of the draft, and a job ledger. Retain the underlying files for explicit inspection. An unreported job result must stay hidden. The fresh segment requires a new forward pass. We never assume that deleting old cache entries removes their influence from a recurrent state. Appendix~\ref{app:runtime} specifies failure and overflow handling.
