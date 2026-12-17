@@ -1,6 +1,6 @@
 # DuplexCUA
 
-**Post-Training Qwen for Full-Duplex Computer Use**
+**Reinforcement Learning for Full-Duplex Computer Use**
 
 [Paper (PDF)](DuplexCUA.pdf) · [中文技术方案](docs/design.zh-CN.md) · [LaTeX source](paper/main.tex) · [References](paper/references.bib)
 
