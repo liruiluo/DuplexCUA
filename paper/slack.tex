@@ -1,0 +1,11 @@
+\subsection{Where should a gain appear?}
+Consider a restricted family in which the agent can prepare all common work in advance. After seeing a balanced binary update, it needs a fixed duration $L$ to realize the appropriate effect. If too little time remains, it can still guess in advance. There are no alternative clues or other errors. Let $A$ and $B$ be the first usable read times under two schedules with $A\leq B$. Assume the schedules are exogenous, independent of the hidden bit, and known to the oracle. For read time $a$ the optimal conditional success is
+\begin{equation}
+ V(a)=\tfrac12+\tfrac12\ind\{a+L\leq t^\star\}.
+\end{equation}
+The second term is attainable by acting after the read. When the inequality fails, the bound in Eq.~\eqref{eq:bound} applies to the earlier choice. Subtraction gives
+\begin{equation}
+ \E[V(A)-V(B)]=\tfrac12\Prob(A+L\leq t^\star<B+L).
+ \label{eq:window}
+\end{equation}
+An earlier read helps precisely on schedules where it changes what can be done in time. If both paths are fast enough, even a large latency difference can yield the same success. If both are too late, faster perception alone is insufficient. We use this idealized case to choose diagnostic timings. The equality would generally fail with an unknown schedule, multiple valid actions, or an option to repair the effect later.

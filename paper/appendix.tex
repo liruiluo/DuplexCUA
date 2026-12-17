@@ -1,0 +1,114 @@
+\section{Replay Equivalence}
+\label{app:replay}
+\subsection{What must be reconstructed}
+For step $k$, the decoder consumes the previous policy token or a start symbol. The resulting logit vector predicts $y_k$. A view is bound before this computation begins. A packet published during that computation may influence the next step. Table~\ref{tab:visibility} gives a case where a simple timestamp mask cannot reproduce the actual reads.
+
+\begin{table}[h]
+\centering\small
+\caption{\textbf{Illustrative visibility log.} Frame A is evicted when a crop enters the budget. Receipt B was captured before the second step but published after it began. The mask columns give visibility, with one denoting an admitted packet. Times are schematic.}
+\label{tab:visibility}
+\begin{tabular}{@{}cccrrrl@{}}
+\toprule
+Token & Start (ms) & View & Frame A & Receipt B & Crop C & First possible use\\
+\midrule
+$y_1$ & 10 & 4 & 1 & 0 & 0 & Frame A is readable.\\
+$y_2$ & 30 & 4 & 1 & 0 & 0 & B is still being encoded.\\
+$y_3$ & 50 & 5 & 1 & 1 & 0 & B was published at 38 ms.\\
+$y_4$ & 70 & 6 & 0 & 1 & 1 & C was published at 65 ms.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Proposition 2.}
+Fix model weights, tokenization, positional features, stochastic masks, and a trajectory of sampled tokens. Suppose the offline run reconstructs each admitted packet with the same causal dependencies as the online encoder, applies the same output-history resets and draft transitions, and uses exactly the visibility mask in Eq.~\eqref{eq:mask}. With deterministic operators in exact arithmetic, the teacher-forced replay and online run produce the same logit vector at every recorded step.
+
+\paragraph{Proof.}
+At the first position the task prefix, draft state, and admitted packet representations agree. Suppose that the cached output states through position $k-1$ agree at every layer. The previous token and edit cursor at $k$ also agree. Causal self-attention therefore sees the same preceding keys and values. At an adapted layer the projected memory rows surviving the mask are the same rows as in the pinned view, with identical temporal and spatial positions. The masked softmax, residual gate, and feed-forward layer give the same output. Induction over layers gives the same logits and new cache entries. Applying the fixed sampled token to the same draft gives the same next cursor. Induction over positions proves the claim. A deterministic cache reset can be treated as an explicit state transition in the induction. \hfill$\square$
+
+The claim concerns the behavior checkpoint. A clock feature must use the logged step time, including for a step with no new inputs. During optimization, new weights should generally change the logits. Recompute trainable encoders from the original packets for the new policy. Reuse immutable features only for frozen modules. Reusing stale learned keys severs gradients through the input path. Storing only a final screenshot or the current cache cannot support this reconstruction.
+
+\subsection{Practical checks before optimization}
+\begin{itemize}
+\item \textbf{Future perturbation.} Change packets published strictly after a chosen boundary. Logits at or before that boundary should remain invariant, including when earlier and later frames were encoded in the same video chunk.
+\item \textbf{Boundary race.} Publish a packet after an early adapted layer has finished a token. Every later layer for that token must keep the old view. Inspect the pinned version and membership rather than expecting a semantic reaction.
+\item \textbf{Eviction.} Replay a trajectory with a short-lived crop and verify its presence at the original positions. The old crop may still influence later positions through earlier output states.
+\item \textbf{Draft recovery.} Include an abandoned source span in the token log. Verify that the stored file contains only the submitted text and that earlier policy samples retain their scores. Independently confirm which queued actions reached the host.
+\end{itemize}
+Mixed-precision kernels can introduce small numerical differences. Establish the numerical floor with a repeated identical replay. Investigate systematic discrepancies near packet boundaries before interpreting a learning curve.
+
+\clearpage
+\section{Implementation Specification}
+\label{app:implementation}
+\subsection{State ownership}
+The following division of state is a proposed implementation interface. The encoder owns the input bank. The actor owns the output cache and private drafts. The executor owns process state and external effects. A job identifier refers to one submitted operation. A revision identifier refers to immutable input bytes. The identifiers serve different purposes when the user reruns the same program.
+
+\begin{table}[h]
+\caption{\textbf{Minimum record for a reproducible trajectory.} Indices refer to immutable records. Logs are isolated per sandbox.}
+\centering\small
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}p{.17\linewidth}p{.42\linewidth}p{.35\linewidth}@{}}
+\toprule
+Record & Fields & Why it is needed\\
+\midrule
+Input packet & Source ID, sequence, capture and publication times, payload reference, dependencies & Distinguish a late old frame from a new state.\\
+Memory version & Parent version, added or evicted packet IDs, crop provenance, position metadata & Reconstruct the exact admitted subset.\\
+Policy step & Token ID, view ID, step start, buffer ID, behavior log probability, sampling support & Verify conditioning and the actual sampling law.\\
+Draft change & Target, base revision, edit span, bytes, cursor, resulting revision & Recover a partial file without executing it.\\
+Dispatch & Action ID, typed arguments, submission time, job ID, input revision & Distinguish a running operation from an editable request.\\
+External effect & Action ID, receipt time, effect time if observable, result and artifact hashes & Detect queued effects, lost jobs, and stale writes.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Scheduling.}
+Capture and tool workers enqueue packets in source order. Encoding may finish out of order across sources. Publish completed entries atomically, preserving capture order metadata. Keep a contiguous prefix for a text stream, so that a later chunk of a path cannot silently precede its earlier bytes. A decoder step retains references to its pinned entries until all adapted layers finish. Old versions are freed only after the last reader releases them. The training logger retains the information needed to reconstruct every view.
+
+\paragraph{Output semantics.}
+Use typed operations with explicit buffer and target identities. A private editor supports opening a buffer, appending bytes, replacing an earlier span, switching targets, and submitting a revision. A partial code block is represented in the policy history even if an edit later removes it from the buffer. For a live application, an emitted key press may already trigger a side effect. GUI operations specify coordinates and the display geometry under which the coordinates were produced. The actor sees acknowledgments for acceptance, completion, or failure. A stale base revision can be rejected by the editor's ordinary concurrency check.
+
+\subsection{An illustrative memory budget}
+Let $L_a$ be the number of adapted layers, $N$ the total admitted slots, $h_{kv}$ the key/value head count, $d$ the head width, and $b$ bytes per scalar. The projected key/value storage of one resident view is
+\begin{equation}
+ B_{\rm KV}=2L_aNh_{kv}db.
+\end{equation}
+For eight adapted layers, 2,048 visual slots, eight key/value heads, width 128, and two-byte scalars, visual key/value storage is 64 MiB per sequence. This excludes the original decoder cache, the encoder, text, crops, temporary activations, and extra resident versions. With $h_q$ query heads, approximate attention matrix products cost $4L_aNh_qd$ floating-point operations per generated token. At $h_q=32$ the example requires about 0.27 billion operations before projections and softmax. These are design calculations, not device measurements.
+
+The input and output budgets should be varied independently. Extra crop resolution can improve reading while increasing queue age. A longer output history can preserve code structure while increasing decode latency. Report admitted frames per second, packet age at use, and time spent stalled by the other path. A nominal capture rate alone does not describe the evidence the policy received.
+
+\clearpage
+\section{Evaluation Design}
+\label{app:eval}
+\subsection{A matched desktop case}
+Start an isolated widescreen render from an immutable revision. Give the policy a portrait workspace and the request to place a title clear of the player controls. Prepare two previews with identical content under different overlay positions. In each case the visible overlay identifies which of two candidate title positions is usable. Supply an equally salient reference player to test source selection. If the application exposes the overlay through an API, keep that access in the open-task condition and report it. A separate channel-isolation study must rule out such alternatives before invoking Eq.~\eqref{eq:bound}.
+
+\begin{table}[h]
+\caption{\textbf{Manipulations on the same project.} Each row changes one aspect of the task. Deadlines and control latencies are set from feasibility checks before evaluating policies.}
+\centering\small
+\renewcommand{\arraystretch}{1.14}
+\begin{tabular}{@{}p{.19\linewidth}p{.40\linewidth}p{.35\linewidth}@{}}
+\toprule
+Manipulation & Held fixed & Comparison of interest\\
+\midrule
+Overlay location & Underlying frame, typed request, render state, update time & Does the portrait layout follow the visible obstruction?\\
+Target of update & Wording, colors, timing, window geometry & Does a reference preview cause an unnecessary edit?\\
+Availability & Capture time, encoded features, message text, job schedule & Does a mid-draft read change the delivered file?\\
+Dispatch boundary & Correction content and capture time & Can the agent recover when the previous write is already queued?\\
+Service delay & Project, event sequence, compute allowance & How much progress is made while the render is pending?\\
+Quiet run & Project and goal without a correction & How much does continuous monitoring cost during ordinary work?\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Checker.}
+Record the output at the deadline. Verify the portrait title on frames spanning the overlay, its requested content, and preservation of other active constraints. Check the wide file against the required revision and inspect job identity only when explicitly required. A crop, code patch, GUI drag, or alternative implementation is admissible. An acknowledgment is insufficient if the resulting file never appears. Report late completions separately.
+
+\subsection{Decisions the study should inform}
+\begin{enumerate}
+\item \textbf{Does overlap help?} Compare blocking and nonblocking execution with identical between-action inputs. If they are similar, inspect whether the workload leaves independent work available while tools run.
+\item \textbf{Do fresh views help?} Within the same actor, hold updates until a draft boundary. A gain confined to cases where both conditions have the same admitted information calls the replay or timing implementation into question.
+\item \textbf{Is the memory path worth its cost?} Compare against native interleaving at matched observation access, then at matched hardware time. If interleaving preserves more of the task at equal speed, favor interleaving.
+\item \textbf{What does reinforcement learning add?} Freeze the architecture and contrast streaming demonstrations with online training. Repeat on static inputs. Interpret a streaming gain alongside any regression on ordinary desktop jobs.
+\end{enumerate}
+
+\paragraph{Why matched cases need not imply a product reward.}
+Branching can reuse a state to explore different continuations \citep{bpo,epig}. Here the primary role of pairing is diagnostic. Training on the product of two success indicators would optimize a different utility. A prefix with success probabilities $(1,0)$ has mean $0.5$ and product zero. One with $(0.4,0.4)$ has lower mean but higher product under independent suffix sampling. The product may also suppress learning when one branch is initially very difficult. We therefore begin with ordinary expected return and report paired success separately.

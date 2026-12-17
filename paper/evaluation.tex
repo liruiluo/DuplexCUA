@@ -1,0 +1,50 @@
+\section{Proposed Desktop Evaluation}
+\label{sec:evaluation}
+\begin{table*}[t]
+\caption{\textbf{Task families and failure signals.} These are proposed evaluations. A checker specifies the final requirements and any protected effects. Multiple action sequences can pass. Each family includes a control with no useful new information.}
+\label{tab:tasks}
+\centering\small
+\renewcommand{\arraystretch}{1.13}\setlength{\tabcolsep}{3.7pt}
+\begin{tabular}{@{}p{.18\textwidth}p{.27\textwidth}p{.265\textwidth}p{.23\textwidth}@{}}
+\toprule
+Capability & Concurrent desktop task & Matched change & Failure to measure\\
+\midrule
+Useful overlap & Prepare a delivery package while a render runs. & Swap the order of a preview and a typed field. & Missing output or a field written before its value is known.\\
+Selective revision & Edit a portrait layout while the wide cut renders. & The same overlay appears on the active or reference player. & A wrong layout is edited or an unrelated job is restarted.\\
+Deferred use & Read a transient target ID while an app imports data. & Change the selection delay independently of the ID. & The agent reads the ID but loses it before selection.\\
+Work across jobs & Apply a patch while two test jobs return logs. & Reassign the failing line to the active or old revision. & A stale fix damages the current branch or useful tests are lost.\\
+Recovery & Save a file while the requested destination changes. & Move the correction across the dispatch boundary. & A stale effect remains or an already correct file is changed.\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Task construction}
+Build on resettable desktop environments with executable checks \citep{osworld,universe}. Each task specifies a project, a user goal, active requirements, running jobs, and a distribution of exogenous updates. Sample events independently of the model's hidden reasoning. A second protocol can trigger on observable milestones such as an opened draft. Report the fraction reaching each milestone, including agents that never open a draft. Conditioning only on agents that voluntarily expose an opportunity would bias the comparison.
+
+Table~\ref{tab:tasks} separates constructive work, delayed use of evidence, and recovery. For a realistic instance of Figure~\ref{fig:example}, inspect the delivered portrait frames under the required player overlay. Check title visibility, typography, the landscape artifact, and revision provenance. If keeping a particular job alive is explicitly requested, also check its process history. Otherwise, a successful restart is allowed and its resource cost is recorded separately.
+
+Provide actual keyboard and pointer operations along with file and process tools. A code-only solution is valid whenever it meets the task requirements. Establish the marginal value of screen input with a text-only run that retains genuine logs and a separate GUI-only run. Do not infer visual necessity from a task's appearance. Hold out projects, application layouts, event wording, and ranges of delays. A new timing grid on the same project is a distinct, weaker test.
+
+\subsection{What needs to be compared?}
+\paragraph{Execution.}
+Compare a blocking tool loop with a nonblocking executor that delivers observations only between complete actions. Their difference tests the value of concurrent jobs. Add a monitor that refreshes stale GUI actions, following the control problem studied by \citet{nw,ct}. A monitor may solve an important subset cheaply.
+
+\paragraph{Observation routing.}
+With the nonblocking executor fixed, compare a frozen input view per output, native interleaving at token boundaries, and the proposed external memory. Include a version of the same cross-attention policy whose input version is frozen during a draft. This isolates view refresh without changing weights. The interleaved condition receives the same timestamped input packets and opportunity to edit unfinished code. It can win if native grounding outweighs its additional context cost.
+
+\paragraph{Learning.}
+Use a common initial checkpoint and report performance after interface adaptation, after streaming demonstrations, and after online RL. At equal online budgets, compare persistent inputs, a mix of persistent and transient inputs, and streamed inputs alone. A paired training objective is optional. The primary comparison uses Eq.~\eqref{eq:reward} for every architecture. Report consumed environment seconds, accelerator time, visual tokens, and policy tokens. Run a second comparison at a fixed end-to-end time budget.
+
+\subsection{What would constitute evidence?}
+The primary endpoint is the fraction of episodes that meet every active requirement by the deadline. Report an entire success curve over a declared set of deadlines, including timeouts. Secondary measures include preserved prior requirements, avoidable restarts, invalid effects, completed useful subgoals before a job returns, and time to the first correct external effect. An action count alone gives no evidence of useful overlap.
+
+For a designated background job, let $I$ be the interval from dispatch to its first terminal receipt, capped at a fixed task budget. Define $U$ as a set of independently verifiable subgoals available at dispatch. For subgoal $j$, let $t_j$ be the first time it becomes correct. A secondary diagnostic is
+\begin{equation}
+ O=\frac{1}{|U|}\sum_{j\in U}
+ \ind\{t_j\in I\}\ind\{j\text{ remains correct at }T_x\}.
+\end{equation}
+We use it only for nonempty $U$, exclude goals already satisfied at dispatch, and fix the job service trace in the comparison. Include a zero score for a required job never started. A policy could otherwise appear productive merely by prolonging a background call. This diagnostic is separate from the training reward.
+
+For a pair with different task requirements, report both marginal success and the probability of solving both. For matched irrelevant updates, report regressions relative to quiet runs. Report results by available slack, including cases where service delays leave no feasible response. Inspired by live-clock evaluation \citep{bench,world}, vary environment pace, input rate, model throughput, and tool latency separately.
+
+Estimate contrasts within projects before aggregating. Use multiple training seeds and resample independent projects and runs, keeping paired conditions together. A large number of frames from one project does not supply independent evidence of generalization. Appendix~\ref{app:eval} gives decision criteria and examples of results that would change the recommendation.

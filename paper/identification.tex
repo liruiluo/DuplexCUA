@@ -1,0 +1,42 @@
+\section{When Does Earlier Access Matter?}
+\label{sec:ident}
+\begin{figure*}[t]
+\centering\includegraphics[width=\linewidth]{figures/timing.pdf}
+\caption{\textbf{One update can require different operations.} Dots indicate when the policy can first read the same message in three hypothetical schedules. Blue denotes drafting and gold denotes a submitted operation awaiting its effect. After submission, an edit to the old draft cannot change the pending request. The agent may need a separate corrective action. The last row is an infeasible timing control.}
+\label{fig:timing}
+\end{figure*}
+
+\subsection{A necessary decision}
+A late message can change what the user wants, while earlier delivery of that same message changes what is possible. We separate these effects. Let $z$ denote the content of an update and let $d$ be its delivery schedule. A content comparison changes $z$ at fixed $d$. A timing comparison changes $d$ at fixed $z$. Confounding them would make an easier instruction look like a faster policy.
+
+Consider a reproducible history $H$ before the update. Suppose two equiprobable continuations $z=0,1$ require incompatible effects by time $t^\star$. More precisely, let $U$ be the sequence of effects up to $t^\star$, and let $F_z$ be a set of such sequences necessary for success under $z$. Assume $F_0\cap F_1=\varnothing$. An example is a single export slot reserved for one of two different files before a queue closes. The condition fails when a shared action such as a reversible reservation can keep both options open.
+
+\paragraph{Proposition 1.}
+Let $P_0,P_1$ be the conditional laws of $U$ given $H$ in the two continuations. Any policy's balanced success probability $S$ is bounded by
+\begin{equation}
+ S\leq \frac{1+\operatorname{TV}(P_0,P_1)}{2}.
+ \label{eq:bound}
+\end{equation}
+In particular, if all observations, clocks, and pre-deadline execution dynamics are indistinguishable under the two alternatives, $S\leq 1/2$.
+
+\paragraph{Proof.}
+Success implies $U\in F_z$. Disjointness gives $P_1(F_1)\leq 1-P_1(F_0)$. Hence $2S\leq 1+P_0(F_0)-P_1(F_0)$, which is at most one plus the total variation distance. Under indistinguishability, couple the policy randomness and the execution noise. The same action and effect history results through $t^\star$, so the two laws coincide. \hfill$\square$
+
+The bound is elementary. Its utility is in rejecting a poorly constructed test. If a GUI notification is delayed but the answer is already available in a log, the indistinguishability premise fails. If either outcome can still be achieved after waiting, there is no incompatible decision at the proposed cutoff. We require explicit witnesses for both conditions before interpreting a delayed-input ceiling.
+
+\subsection{A positive case without cancellation}
+An export runs until time $T$. Its package must also include a two-field manifest. A screen swatch specifies the first field and a user token the second, with two equally likely choices each. A writer must append fields in order with one append per unit of time. There is one append opportunity at $T$ and none later. The screen swatch and user token both arrive by $T-1$, in either order.
+
+A streaming policy can store both values, append the first at $T-1$, and append the second at $T$. If both values are buffered until $T$, the first field must already have been guessed. For a fixed second field and no alternative channel, Eq.~\eqref{eq:bound} limits expected success to one half. This is tight because guessing the first field and observing the second suffices half the time. No running job can be cancelled. The example establishes a possible value for concurrent observation and work without assuming a learned model achieves it.
+
+\input{slack}
+\subsection{An intervention on the input path}
+For policy $\pi$, let $Y^\pi(x,z,d)$ be terminal success for a task instance, event, and schedule. Compare immediate publication to a version in which the update is held until a specified boundary. Keep the original capture time, run the encoder in both conditions, and vary only when the relevant information can be read. We estimate
+\begin{equation}
+ \Delta_{\rm read}^\pi=\E[Y^\pi(x,z,d_{\rm live})
+                 -Y^\pi(x,z,d_{\rm held})].
+ \label{eq:effect}
+\end{equation}
+This contrast estimates the value of earlier access for a fixed policy under the specified environment. It does not estimate the effect of training a different architecture. That requires retraining the alternatives. In the systems comparison, queues and contention are allowed to differ.
+
+Matched runs share an initial state and exogenous noise where possible. After different actions take effect, the desktop must evolve independently in each run. Replaying the original video over a modified desktop breaks the feedback loop. When the intervention concerns one fact, all subsequent copies of it must be accounted for. We report alternative information paths explicitly.

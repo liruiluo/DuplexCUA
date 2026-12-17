@@ -1,0 +1,61 @@
+\documentclass{article}
+\usepackage{amsmath,amssymb,booktabs,graphicx,microtype}
+\usepackage{xcolor}
+\usepackage[hyperfootnotes=false]{hyperref}
+\usepackage[preprint]{icml2027}
+\definecolor{duplex}{HTML}{006F67}
+\definecolor{ink}{HTML}{102D47}
+\hypersetup{colorlinks=true,linkcolor=ink,citecolor=duplex,urlcolor=duplex,
+ pdftitle={DuplexCUA: Reinforcement Learning for Full-Duplex Computer Use},
+ pdfsubject={Research proposal for post-training a streaming computer-use policy}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\ind}{\mathbf{1}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\focus}[1]{\textcolor{duplex}{\textbf{#1}}}
+\icmltitlerunning{DuplexCUA: Reinforcement Learning for Full-Duplex Computer Use}
+\makeatletter
+\newcommand{\draftnotice}{%
+  \global\icml@noticeprintedtrue
+  {\let\thefootnote\relax\footnotetext{\hspace*{-\footnotesep}\Notice@String}}}
+\makeatother
+\begin{document}
+\twocolumn[{
+\icmltitle{DuplexCUA: Reinforcement Learning for Full-Duplex Computer Use}
+\IfFileExists{authors.tex}{\input{authors}}{%
+\begin{icmlauthorlist}
+\icmlauthor{Anonymous Authors}{}
+\end{icmlauthorlist}}
+\icmlkeywords{Full-duplex computer use, reinforcement learning, real-time interaction, post-training}
+\vskip 0.06in
+\centerline{\small\textcolor{duplex}{\textbf{Research proposal}}}
+\vskip 0.14in
+\begin{minipage}{\textwidth}
+\centering
+\includegraphics[width=\linewidth]{figures/example.pdf}
+\captionsetup{hypcap=false}\captionof{figure}{\textbf{A useful update can change one part of a task while the rest proceeds.} In this illustrative workflow, the agent is drafting a portrait layout when a player overlay obscures the title. A typed instruction limits the edit to that layout. The agent can revise the draft, apply it, and check the player while a separate widescreen export continues.}
+\label{fig:example}
+\end{minipage}
+\vskip 0.14in
+}]
+\IfFileExists{authors.tex}{\printAffiliationsAndNotice{}}{\draftnotice}
+\begin{abstract}
+A computer agent may receive a correction halfway through writing code, discover a visual defect while a job runs, or need information that disappeared several actions ago. We propose DuplexCUA, a post-training framework for a single policy that can use new evidence during generation. A bounded input memory updates independently of the autoregressive output history. Each decoding step reads one version of that memory. We specify how to reconstruct these reads during reinforcement learning and how to distinguish editable drafts from actions that already took effect. The proposed evaluation varies when evidence becomes available while holding its content fixed. We derive a success bound for delayed access and design controls for useful overlap, selective revision, and preservation of completed work. The paper presents a design and testable hypotheses. Desktop performance remains to be measured.
+\end{abstract}
+\input{introduction}
+\input{architecture}
+\input{training}
+\input{identification}
+\input{evaluation}
+\input{discussion}
+
+\section*{Impact Statement}
+Continuous screen capture can expose credentials, private conversations, and unrelated windows. The proposed training environment uses disposable accounts, synthetic data, restricted applications, and isolated jobs. Logs used for replay require access control and a retention limit. A host must be able to stop execution independently of the policy. Any deployment involving external effects requires a separate authorization boundary. A successful final artifact alone cannot certify that the agent respected that boundary.
+
+\bibliography{references}
+\bibliographystyle{icml2027}
+\clearpage
+\appendix
+\onecolumn
+\input{appendix}
+\end{document}

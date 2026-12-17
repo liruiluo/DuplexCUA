@@ -1,0 +1,9 @@
+\section{Limitations}
+The proposed representation has a clear cost. A decoder that reads a large observation memory on every token can spend more time fetching keys and values than it saves by avoiding interleaving. A compact view can discard the very frame needed for a precise edit. GPU contention can delay perception even when the scheduler exposes separate queues. None of these tradeoffs can be settled by the design alone.
+
+One policy also has a serial output bottleneck. It can continue generating while earlier jobs run, but cannot emit two unrelated token sequences at the same instant. A time-critical task may favor a separate fast controller \citep{joy}. A fixed snapshot may be preferable for long generations that should stay faithful to a particular revision. We would keep a simpler route if it offers the same task success, preservation, and latency at lower cost.
+
+The proposal assumes that a starting model already understands code and desktop interaction. A newly added input path may initially fail to read small text or follow corrections. Poor performance at that stage would confound architectural comparisons. Basic visual grounding, ordinary tool use, and action validity therefore need to be established before interpreting streaming results.
+
+\section{Conclusion}
+An agent can prepare a draft, retain an observation, revise one field, or let an existing process finish. DuplexCUA proposes to learn these decisions from task outcomes. The central test is whether a fresh input view inside one output improves on native interleaving under real deadlines while preserving the rest of the work.

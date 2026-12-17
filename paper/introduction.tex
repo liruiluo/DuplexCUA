@@ -1,0 +1,33 @@
+\section{Introduction}
+A user asks an agent to prepare two versions of a short film. The wide version is rendering. The agent begins a patch for the portrait version. As it types, the player reveals a problem that the source code alone does not show. Playback controls cover the title. A message arrives a moment later, asking the agent to fix only the portrait cut (Figure~\ref{fig:example}).
+
+There is useful work on both sides of the update. Before seeing the overlay, the agent can inspect the layout and prepare the patch. After seeing it, the agent can change the title position, preserve the typography, check the result at the affected frame, and leave the wide render running. If the same overlay belongs to a different preview, the right continuation changes again. A rule that reacts to every large screen change would disrupt valid work.
+
+We study \emph{full-duplex computer use} as a property of the interaction between a policy and a running computer. Observations can affect generation before an output is complete. New actions can be issued before an earlier job returns. The environment continues to evolve through both processes. This definition covers screen video, typed messages, and tool output. The action space includes pointer and keyboard input, code edits, process control, and communication with the user. We exclude speech.
+
+The central question is \emph{whether a single policy can use information as it arrives while preserving progress on an unfinished task}. It involves at least three decisions. What work is safe to advance with incomplete evidence? Which observation should affect the current output, and which should be retained for a later step? Which parts of the work can still be changed when that evidence arrives? Cancellation is one possible outcome. In the example, success requires the running job to finish.
+
+Several existing designs expose information during execution. A model can admit new observations directly into its token sequence \citep{rrt,ep}. Another can keep observing while it finishes an answer from an earlier snapshot \citep{univia}. A desktop controller can even revise a pending click \citep{ct}. For a coding agent, a question remains about the \emph{scope} of a change. A new frame may have to influence the next few tokens of a patch without altering the bytes already stored in the editor or the inputs to a running process.
+
+We propose a design with one autoregressive policy and two independently advancing contexts. A perception path publishes screen, user, and process information. The decoder retains its own output history and can consult a newer input version on its next step. Training uses executable task outcomes. The runtime controls when evidence becomes readable and when actions take effect. The model determines how to use the evidence.
+
+This paper develops three parts of the proposal.
+\begin{itemize}
+\item We specify the read and execution semantics of a single policy that can update a draft in response to a live stream. Each token has a reproducible view of the input.
+\item We formulate an on-policy post-training procedure that reconstructs those views and retains credit for discarded actions. It requires no event-priority labels.
+\item We derive a limit on what delayed observation can achieve and design matched tests that separate access to evidence, correct use of evidence, and timely execution.
+\end{itemize}
+
+\section{Related Work}
+\label{sec:related}
+\paragraph{Concurrent input and generation.}
+Simultaneous translation conditions each target step on an available source prefix \citep{stacl}. Flamingo connects visual representations to a pretrained language model with gated cross-attention \citep{flamingo}. Streaming video models learn response timing and selective inspection \citep{mm,stream,scout}. Aero Realtime aligns observation and output slots \citep{aero}. UniVIA shares parameters across a persistent observation stream and a response that reads a fixed snapshot \citep{univia}. We propose to refresh the input view \emph{within} one output. The resulting stability problem has a precedent in speech. \citet{routing} find a tradeoff between grounding and robustness to overlapping input. This makes interleaved input a strong comparison for our design.
+
+\paragraph{Real-time learning.}
+Real-time reinforcement learning treats computation delay as part of control \citep{rt,stagger}. Action chunking and asynchronous robot policies address the interaction between inference and ongoing execution \citep{rtc,rtvla,smooth}. RRT decouples observation from action during reasoning and varies time pressure \citep{rrt}. Engagement Process formalizes concurrent evolution and derives a policy gradient for timed trajectories \citep{ep}. We adopt those principles and focus on reconstructing the bounded external memory available to each generated token. Speech and game agents offer complementary approaches to concurrent reasoning, tool use, and control \citep{duopra,rubato2026,gm,joy}.
+
+\paragraph{Work in flight.}
+Continuous language agents can resume a generation as events arrive \citep{never}. Asynchronous tools, shared execution contexts, and delayed-result benchmarks address the scheduling of outstanding calls \citep{spec,coroutines,async}. Revisability also depends on which effects have already become visible \citep{revisable}. Our proposed action interface places a private draft, a submitted operation, and a live keyboard action at different points on that timeline.
+
+\paragraph{Computer use.}
+Dynamic observation interfaces and proactive monitors widen what desktop agents perceive between actions \citep{aoi,nw}. Chronotope distinguishes observation availability, commitment, and receipt while reconsidering pending GUI actions \citep{ct}. Hybrid agents combine visual interaction with programmatic access \citep{helix,hybrid,hcu}. Online desktop training further requires reliable state reconstruction and verifiable outcomes \citep{evo,universe}. We connect these concerns by testing whether the same actor can use a mid-generation update to edit code, operate a GUI, and preserve unrelated background work.
